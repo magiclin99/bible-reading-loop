@@ -8,7 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import io.github.magiclin99.bibleloop.ui.AppRoot
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import io.github.magiclin99.bibleloop.ui.theme.BibleTheme
+import io.github.magiclin99.bibleloop.ui.theme.ReaderStyle
 
 class MainActivity : ComponentActivity() {
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -18,7 +23,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = (application as BibleApp).state
         setContent {
-            BibleTheme {
+            val theme by app.prefs.theme.collectAsState()
+            val scale by app.prefs.textScale.collectAsState()
+            val lineHeight by app.prefs.lineHeight.collectAsState()
+            val serif by app.prefs.serif.collectAsState()
+            val style = ReaderStyle(18.sp * scale, lineHeight, if (serif) FontFamily.Serif else FontFamily.Default)
+            BibleTheme(theme, style) {
                 AppRoot(app, requestNotifications = {
                     // 背景朗讀的通知列控制要通知權限（Android 13+）；第一次按朗讀時才問
                     if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)

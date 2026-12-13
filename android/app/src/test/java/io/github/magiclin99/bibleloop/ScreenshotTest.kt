@@ -58,6 +58,26 @@ class ScreenshotTest {
         shot("06-schedule")
     }
 
+    @Test fun themes() {
+        waitText("第 1 章")
+        rule.onAllNodesWithText("耶穌", substring = true).onFirst().performClick()
+        waitText("註1")
+        fun pick(name: String, file: String) {
+            rule.onNodeWithContentDescription("更多").performClick()
+            rule.onNodeWithText("閱讀設定").performClick()
+            waitText("行距")
+            if (file == "11-settings") shot(file)
+            rule.onNodeWithText(name).performClick()
+            androidx.test.espresso.Espresso.pressBack()
+            rule.waitForIdle()
+            if (file != "11-settings") shot(file)
+        }
+        pick("米白", "11-settings")
+        pick("護眼", "12-sepia")
+        pick("夜間", "13-night")
+        pick("純黑", "14-black")
+    }
+
     @Test fun bible() {
         rule.onNodeWithText("聖經").performClick()
         waitText("創世記")

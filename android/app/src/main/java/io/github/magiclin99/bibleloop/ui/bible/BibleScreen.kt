@@ -69,7 +69,7 @@ import io.github.magiclin99.bibleloop.ui.reader.PassageList
 import io.github.magiclin99.bibleloop.ui.reader.ReaderCallbacks
 import io.github.magiclin99.bibleloop.ui.reader.ReaderUiState
 import io.github.magiclin99.bibleloop.ui.reader.RefSheet
-import io.github.magiclin99.bibleloop.ui.reader.TextSizeSheet
+import io.github.magiclin99.bibleloop.ui.reader.ReaderSettingsSheet
 import io.github.magiclin99.bibleloop.ui.reader.VerseActionsSheet
 import io.github.magiclin99.bibleloop.ui.reader.flashKeys
 import io.github.magiclin99.bibleloop.ui.reader.rememberSpeaking
@@ -85,7 +85,6 @@ import kotlinx.coroutines.launch
 fun BibleScreen(app: AppState, current: ChapterKey, onOpenBooks: () -> Unit, onOpenSearch: () -> Unit) {
     val chapters by app.chapters.collectAsState()
     if (chapters.isEmpty()) return Loading()
-    val textScale by app.prefs.textScale.collectAsState()
     val audioSession by app.audio.session.collectAsState()
     val pos by app.audio.pos.collectAsState()
     val target by app.bibleTarget.collectAsState()
@@ -147,7 +146,7 @@ fun BibleScreen(app: AppState, current: ChapterKey, onOpenBooks: () -> Unit, onO
                                 onClick = { menu = false; curUi.toggleFoldAll() },
                             )
                             DropdownMenuItem(
-                                text = { Text("字體大小") },
+                                text = { Text("閱讀設定") },
                                 leadingIcon = { Icon(Icons.Default.TextFields, null) },
                                 onClick = { menu = false; textSheet = true },
                             )
@@ -189,7 +188,6 @@ fun BibleScreen(app: AppState, current: ChapterKey, onOpenBooks: () -> Unit, onO
                 folded = ui.folded,
                 speaking = speaking,
                 flash = ui.flash,
-                textScale = textScale,
                 contentPadding = readerPadding(inner.calculateTopPadding(), chrome),
                 callbacks = ReaderCallbacks(
                     onToggleFold = ui::toggleFold,
@@ -236,9 +234,9 @@ fun BibleScreen(app: AppState, current: ChapterKey, onOpenBooks: () -> Unit, onO
         }
     }
 
-    if (textSheet) TextSizeSheet(textScale, app.prefs::setTextScale) { textSheet = false }
+    if (textSheet) ReaderSettingsSheet(app.prefs) { textSheet = false }
     refSheet?.let { (r, n) ->
-        RefSheet(r, n, app.repo, textScale, onOpenInBible = { refSheet = null; app.openInBible(it) }) { refSheet = null }
+        RefSheet(r, n, app.repo, onOpenInBible = { refSheet = null; app.openInBible(it) }) { refSheet = null }
     }
     actions?.let { (v, c) ->
         val clip = c.audio.firstOrNull()

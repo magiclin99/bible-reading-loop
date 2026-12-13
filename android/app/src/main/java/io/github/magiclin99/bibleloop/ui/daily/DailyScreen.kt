@@ -75,7 +75,7 @@ import io.github.magiclin99.bibleloop.ui.reader.PassageList
 import io.github.magiclin99.bibleloop.ui.reader.ReaderCallbacks
 import io.github.magiclin99.bibleloop.ui.reader.ReaderUiState
 import io.github.magiclin99.bibleloop.ui.reader.RefSheet
-import io.github.magiclin99.bibleloop.ui.reader.TextSizeSheet
+import io.github.magiclin99.bibleloop.ui.reader.ReaderSettingsSheet
 import io.github.magiclin99.bibleloop.ui.reader.VerseActionsSheet
 import io.github.magiclin99.bibleloop.ui.reader.rememberSpeaking
 import io.github.magiclin99.bibleloop.ui.theme.LocalReaderColors
@@ -106,7 +106,6 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
     val day by app.prefs.day.collectAsState()
     val track by app.prefs.track.collectAsState()
     val read by app.prefs.read.collectAsState()
-    val textScale by app.prefs.textScale.collectAsState()
     val audioSession by app.audio.session.collectAsState()
     val pos by app.audio.pos.collectAsState()
     val chrome = LocalChrome.current
@@ -206,7 +205,7 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
                                     onClick = { menu = false; curUi.toggleFoldAll() },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("字體大小") },
+                                    text = { Text("閱讀設定") },
                                     leadingIcon = { Icon(Icons.Default.TextFields, null) },
                                     onClick = { menu = false; textSheet = true },
                                 )
@@ -249,7 +248,6 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
                 folded = ui.folded,
                 speaking = speaking,
                 flash = ui.flash,
-                textScale = textScale,
                 contentPadding = readerPadding(inner.calculateTopPadding(), chrome),
                 callbacks = ReaderCallbacks(
                     onToggleFold = ui::toggleFold,
@@ -272,9 +270,9 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
         }
     }
 
-    if (textSheet) TextSizeSheet(textScale, app.prefs::setTextScale) { textSheet = false }
+    if (textSheet) ReaderSettingsSheet(app.prefs) { textSheet = false }
     refSheet?.let { (r, n) ->
-        RefSheet(r, n, app.repo, textScale, onOpenInBible = { refSheet = null; onOpenInBible(it) }) { refSheet = null }
+        RefSheet(r, n, app.repo, onOpenInBible = { refSheet = null; onOpenInBible(it) }) { refSheet = null }
     }
     actions?.let { (v, seg) ->
         val clipIdx = seg.audio.indexOfFirst { c -> c.book == v.book && c.ch == v.ch && c.cues.any { it.v == v.v && it.kind == 0 } }

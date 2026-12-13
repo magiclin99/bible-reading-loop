@@ -53,6 +53,11 @@ import io.github.magiclin99.bibleloop.data.Note
 import io.github.magiclin99.bibleloop.data.RefLink
 import io.github.magiclin99.bibleloop.data.Verse
 import io.github.magiclin99.bibleloop.ui.theme.LocalReaderColors
+import io.github.magiclin99.bibleloop.ui.theme.LocalReaderStyle
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 
 /** 畫面上的一個 LazyColumn 項目：一列經文/綱目，或展開的註解框。 */
 @Immutable
@@ -93,23 +98,32 @@ fun PassageList(
     folded: Set<Int>,
     speaking: Set<String>,
     flash: Set<String>,
-    textScale: Float,
     contentPadding: PaddingValues,
     callbacks: ReaderCallbacks,
     modifier: Modifier = Modifier,
     header: (LazyListScope.() -> Unit)? = null,
     footer: (LazyListScope.() -> Unit)? = null,
 ) {
-    LazyColumn(state = state, contentPadding = contentPadding, modifier = modifier) {
+    val style = LocalReaderStyle.current
+    // 一行不超過約 36 個字（中文最舒適的行長約 30–40 字）：平板、橫向時左右留白置中，
+    // 不讓一行拉到上百字。手機直向本來就窄，不受影響。
+    BoxWithConstraints(modifier) {
+    val maxLine = with(LocalDensity.current) { (style.size.toPx() * 36).toDp() } + 40.dp
+    val side = ((maxWidth - maxLine) / 2).coerceAtLeast(0.dp)
+    val pad = PaddingValues(
+        start = side, end = side,
+        top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding(),
+    )
+    LazyColumn(state = state, contentPadding = pad, modifier = Modifier.fillMaxSize()) {
         header?.invoke(this)
         items.forEach { it ->
             item(key = it.key, contentType = it::class) {
                 when (it) {
-                    is Item.Notes -> NotesBlock(it.verse.notes, textScale, it.key in flash, callbacks.onLink)
+                    is Item.Notes -> NotesBlock(it.verse.notes, it.key in flash, callbacks.onLink)
                     is Item.Of -> when (val r = it.row) {
                         is Row.BookMark -> Text(
                             r.book, Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 4.dp),
-                            textAlign = TextAlign.Center, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp * textScale,
+                            textAlign = TextAlign.Center, fontWeight = FontWeight.ExtraBold, fontSize = style.size,
                         )
                         is Row.ChapterMark -> Text(
                             r.label,
@@ -120,16 +134,17 @@ fun PassageList(
                         )
                         is Row.Heading -> {
                             val secs = remember(passage, r.sec) { passage.under(r.sec) }
-                            HeadingRow(r, secs.isEmpty(), passage.allFolded(secs, folded), r.key in speaking, textScale) {
+                            HeadingRow(r, secs.isEmpty(), passage.allFolded(secs, folded), r.key in speaking) {
                                 callbacks.onToggleFold(r.sec)
                             }
                         }
-                        is Row.Chunk -> VerseRow(r, textScale, r.key in speaking, r.key in flash, callbacks)
+                        is Row.Chunk -> VerseRow(r, r.key in speaking, r.key in flash, callbacks)
                     }
                 }
             }
         }
         footer?.invoke(this)
+    }
     }
 }
 
@@ -150,14 +165,16 @@ private val SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VerseRow(r: Row.Chunk, scale: Float, speaking: Boolean, flash: Boolean, cb: ReaderCallbacks) {
+private fun VerseRow(r: Row.Chunk, speaking: Boolean, flash: Boolean, cb: ReaderCallbacks) {
     val rc = LocalReaderColors.current
     val cs = MaterialTheme.colorScheme
+    val style = LocalReaderStyle.current
     val hasNote = r.verse.notes.isNotEmpty()
     val text = remember(r, rc, cs) {
         buildAnnotatedString {
-            withStyle(SpanStyle(fontSize = 0.62.em, fontWeight = FontWeight.Bold,
-                color = if (hasNote) cs.primary else cs.onSurfaceVariant, baselineShift = BaselineShift(0.25f))) {
+            // 經節號 0.7em（18sp 時約 12.6sp），不小於小字的可讀下限；有註解的用主色提示可點
+            withStyle(SpanStyle(fontSize = 0.7.em, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Default,
+                color = if (hasNote) cs.primary else cs.onSurfaceVariant, baselineShift = BaselineShift(0.2f))) {
                 append(r.verse.v.toString())
                 if (r.part > 0) append("下")
             }
@@ -179,20 +196,25 @@ private fun VerseRow(r: Row.Chunk, scale: Float, speaking: Boolean, flash: Boole
                 onLongClick = { cb.onVerseLongPress(r.verse) },
             )
             .padding(horizontal = 8.dp, vertical = 3.dp),
-        fontSize = 18.sp * scale,
-        lineHeight = 1.75.em,
+        fontSize = style.size,
+        lineHeight = style.lineHeight.em,
+        fontFamily = style.family,
+        // 中文長文不靠粗細表現，正常字重；顏色用主題的字色（非純黑）
+        color = cs.onSurface,
     )
 }
 
 @Composable
-private fun HeadingRow(h: Row.Heading, empty: Boolean, shut: Boolean, speaking: Boolean, scale: Float, onClick: () -> Unit) {
+private fun HeadingRow(h: Row.Heading, empty: Boolean, shut: Boolean, speaking: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val base = LocalReaderStyle.current.size
     val indent = (2 + 12 * (h.lv - 1).coerceIn(0, 5)).dp
     val (size, weight) = when (h.lv) {
-        1 -> 16.sp to FontWeight.ExtraBold
-        2 -> 15.sp to FontWeight.Bold
-        3 -> 14.5.sp to FontWeight.SemiBold
-        else -> 14.sp to FontWeight.Medium
+        // 綱目跟著經文大小走，但小一點：它是路標，不搶經文
+        1 -> base * 0.9f to FontWeight.ExtraBold
+        2 -> base * 0.85f to FontWeight.Bold
+        3 -> base * 0.82f to FontWeight.SemiBold
+        else -> base * 0.8f to FontWeight.Medium
     }
     val angle by animateFloatAsState(if (shut) 0f else 90f, label = "fold")
     Row(
@@ -219,7 +241,7 @@ private fun HeadingRow(h: Row.Heading, empty: Boolean, shut: Boolean, speaking: 
                     append("　"); append(h.range)
                 }
             },
-            fontSize = size * scale,
+            fontSize = size,
             fontWeight = weight,
             color = if (h.lv == 1) cs.primary else cs.onSurface.copy(alpha = if (h.carry) 0.7f else 0.9f),
             lineHeight = 1.45.em,
@@ -228,8 +250,9 @@ private fun HeadingRow(h: Row.Heading, empty: Boolean, shut: Boolean, speaking: 
 }
 
 @Composable
-fun NotesBlock(notes: List<Note>, scale: Float, flash: Boolean, onLink: (RefLink) -> Unit, highlightLabel: String? = null) {
+fun NotesBlock(notes: List<Note>, flash: Boolean, onLink: (RefLink) -> Unit, highlightLabel: String? = null) {
     val rc = LocalReaderColors.current
+    val style = LocalReaderStyle.current
     Surface(
         color = rc.noteBg,
         shape = RoundedCornerShape(12.dp),
@@ -242,8 +265,11 @@ fun NotesBlock(notes: List<Note>, scale: Float, flash: Boolean, onLink: (RefLink
                         "註${n.label}", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
                     )
-                    noteParagraphs(n, MaterialTheme.colorScheme.primary, onLink).forEach { p ->
-                        Text(p, fontSize = 15.sp * scale, lineHeight = 1.7.em, modifier = Modifier.padding(top = 4.dp))
+                    noteParagraphs(n, rc.link, onLink).forEach { p ->
+                        Text(
+                            p, fontSize = style.noteSize, lineHeight = style.lineHeight.em, fontFamily = style.family,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 }
             }

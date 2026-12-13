@@ -34,6 +34,18 @@ class Prefs(context: Context) {
     private val _textScale = MutableStateFlow(sp.getFloat("textScale", 1f))
     val textScale: StateFlow<Float> = _textScale.asStateFlow()
 
+    /** 主題：system / paper / sepia / night / black */
+    private val _theme = MutableStateFlow(sp.getString("theme", "system")!!)
+    val theme: StateFlow<String> = _theme.asStateFlow()
+
+    /** 經文行高倍數 */
+    private val _lineHeight = MutableStateFlow(sp.getFloat("lineHeight", 1.8f))
+    val lineHeight: StateFlow<Float> = _lineHeight.asStateFlow()
+
+    /** 明體（襯線）經文；預設黑體 */
+    private val _serif = MutableStateFlow(sp.getBoolean("serif", false))
+    val serif: StateFlow<Boolean> = _serif.asStateFlow()
+
     private val _rate = MutableStateFlow(sp.getFloat("rate", 1f))
     val rate: StateFlow<Float> = _rate.asStateFlow()
 
@@ -44,6 +56,9 @@ class Prefs(context: Context) {
     fun setTrack(t: Track) { _track.value = t; sp.edit { putString("track", t.key) } }
     fun setChapter(c: ChapterKey) { _chapter.value = c; sp.edit { putString("chapter", "${c.abbr}:${c.ch}") } }
     fun setTextScale(s: Float) { _textScale.value = s; sp.edit { putFloat("textScale", s) } }
+    fun setTheme(t: String) { _theme.value = t; sp.edit { putString("theme", t) } }
+    fun setLineHeight(h: Float) { _lineHeight.value = h; sp.edit { putFloat("lineHeight", h) } }
+    fun setSerif(b: Boolean) { _serif.value = b; sp.edit { putBoolean("serif", b) } }
     fun setRate(r: Float) { _rate.value = r; sp.edit { putFloat("rate", r) } }
     fun setAutoNext(b: Boolean) { _autoNext.value = b; sp.edit { putBoolean("autoNext", b) } }
 
