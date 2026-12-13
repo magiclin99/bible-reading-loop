@@ -3,6 +3,8 @@ package io.github.magiclin99.bibleloop.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.navigation.NavHostController
@@ -74,6 +77,7 @@ fun AppRoot(app: AppState, requestNotifications: () -> Unit) {
     val chapter by app.prefs.chapter.collectAsState()
     val density = LocalDensity.current
     val navInset = WindowInsets.navigationBars.getBottom(density)
+    val navColor = MaterialTheme.colorScheme.surfaceContainer
 
     LaunchedEffect(Unit) {
         app.messages.collect {
@@ -126,7 +130,8 @@ fun AppRoot(app: AppState, requestNotifications: () -> Unit) {
                 SnackbarHost(snackbar)
                 if (session != null && topLevel) MiniPlayer(app) { key -> nav.tab(if (key.startsWith("d|")) DAILY else BIBLE) }
                 AnimatedVisibility(topLevel && !chrome.hidden, enter = expandVertically(), exit = shrinkVertically()) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    // 系統手勢區不算在導覽列裡（見下面那塊底），收起時才只有導覽列本體在縮
+                    NavigationBar(containerColor = navColor, windowInsets = WindowInsets(0)) {
                         NavigationBarItem(
                             selected = route == DAILY || route == null,
                             onClick = { nav.tab(DAILY) },
@@ -141,8 +146,10 @@ fun AppRoot(app: AppState, requestNotifications: () -> Unit) {
                         )
                     }
                 }
-                // 導覽列藏起來時，播放列仍要避開系統手勢區
-                if (!topLevel || chrome.hidden) Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                // 系統手勢區那一塊永遠佔著，不跟導覽列一起出現/消失：若導覽列一收就
+                // 補上這塊，貼底的整欄會先被往上頂一下才開始縮。只讓它的底色淡出。
+                val gestureBg by animateColorAsState(if (topLevel && !chrome.hidden) navColor else Color.Transparent, label = "navBg")
+                Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(gestureBg))
             }
         }
     }
