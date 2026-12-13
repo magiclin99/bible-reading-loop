@@ -67,6 +67,11 @@ align_audio.py 需要 ffmpeg 與 `pip install faster-whisper opencc-python-reimp
 （`app/build.gradle.kts` 的 `assets.srcDir`），所以上面任何管線改了 docs/data，
 重新建置 App 就會帶到。經文列的規則在 `ui/reader/PassageModel.kt`，是 `buildDayHTML`
 的 Kotlin 版，地雷 10/11 同樣適用；改規則要兩邊一起改。
+同步的合併規則在 `sync/Merge.kt`，是 `mergeRemote()` 的 Kotlin 版（地雷 12/15），兩邊寫同一份
+雲端文件，**改一邊就要改另一邊**。正式簽章金鑰不進版控（公開 repo）。金鑰由擁有者另外保管，不在 repo 也不在容器裡（容器是拋棄式的）。
+要出正式版 APK 時**先問使用者要金鑰**，放到 `~/blr-secrets/android/`（chmod 600），build 會自動找到；
+簽完用 `apksigner verify --print-certs` 比對 `android/signing/release-cert.sha256`。
+**絕不可重新產生金鑰**：換金鑰 = 換一個 App，使用者無法更新、Google 登入的 SHA-1 也要重登記。
 ```bash
 cd android && ./gradlew testDebugUnitTest   # 規則測試 + Robolectric 截圖到 app/build/screenshots/
 ```

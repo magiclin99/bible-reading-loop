@@ -1,10 +1,43 @@
 import groovy.json.JsonSlurper
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+/*
+ * Release 簽章（同 ata 的做法）。App 以 APK 側載發佈，這把金鑰就是 App 的身分：每一版都要用它簽，
+ * 手機才肯覆蓋更新；Google 登入登記的 SHA-1 也是它。金鑰與密碼放在 repo 外、永不 commit，依序找：
+ *   1. env BLR_SIGNING_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD（CI，從 repository secrets）
+ *   2. properties 檔（storeFile, storePassword, keyAlias, keyPassword）：Gradle 屬性 blr.signing、
+ *      env BLR_SIGNING_PROPERTIES、~/blr-secrets/android/signing.properties
+ * 都沒有就產出未簽章的 release（別台機器照樣能建置），絕不退回 debug 金鑰。
+ * 金鑰由擁有者另外保管。
+ */
+val signingProps: Properties? = run {
+    val env = System.getenv()
+    if (!env["BLR_SIGNING_STORE_FILE"].isNullOrEmpty()) {
+        return@run Properties().apply {
+            setProperty("storeFile", env["BLR_SIGNING_STORE_FILE"])
+            setProperty("storePassword", env["BLR_SIGNING_STORE_PASSWORD"])
+            setProperty("keyAlias", env["BLR_SIGNING_KEY_ALIAS"])
+            setProperty("keyPassword", env["BLR_SIGNING_KEY_PASSWORD"])
+        }
+    }
+    val f = listOfNotNull(
+        findProperty("blr.signing")?.toString(),
+        env["BLR_SIGNING_PROPERTIES"],
+        "${System.getProperty("user.home")}/blr-secrets/android/signing.properties",
+    ).map { file(it) }.firstOrNull { it.isFile } ?: return@run null
+    Properties().apply {
+        f.inputStream().use { load(it) }
+        // storeFile 寫相對路徑時，相對於 properties 檔所在的資料夾
+        val store = File(getProperty("storeFile"))
+        if (!store.isAbsolute) setProperty("storeFile", File(f.parentFile, store.path).path)
+    }
 }
 
 // 網站的編譯產物（docs/data）就是 App 的資料，直接當 assets 打包，不另存一份。
@@ -18,8 +51,20 @@ android {
         applicationId = "io.github.magiclin99.bibleloop"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // CI 用 -Pblr.versionCode / -Pblr.versionName 帶入，每次發佈都比上一版大
+        versionCode = (findProperty("blr.versionCode") ?: "1").toString().toInt()
+        versionName = (findProperty("blr.versionName") ?: "1.0.0").toString()
+    }
+
+    signingConfigs {
+        if (signingProps != null) {
+            create("release") {
+                storeFile = file(signingProps.getProperty("storeFile"))
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -27,8 +72,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 沒有正式簽章前先用 debug 金鑰，方便直接裝；上架前換成自己的 keystore
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {
@@ -113,6 +157,9 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.credentials)
+    implementation(libs.credentials.play)
+    implementation(libs.googleid)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)

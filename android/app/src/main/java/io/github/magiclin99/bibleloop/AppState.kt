@@ -27,6 +27,7 @@ class AppState(context: Context) {
     val repo = Repository(context)
     val prefs = Prefs(context)
     val audio = AudioController(context, scope)
+    val sync = io.github.magiclin99.bibleloop.sync.SyncManager(prefs, scope) { toast(it) }
 
     private val _index = MutableStateFlow<Index?>(null)
     val index: StateFlow<Index?> = _index.asStateFlow()

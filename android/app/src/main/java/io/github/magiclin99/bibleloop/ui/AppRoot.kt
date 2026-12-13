@@ -89,6 +89,7 @@ fun AppRoot(app: AppState, requestNotifications: () -> Unit) {
     LaunchedEffect(Unit) { app.audio.session.drop(1).collect { if (it != null) requestNotifications() } }
     LaunchedEffect(route) { chrome.hidden = false }
 
+    LinkDialog(app)
     CompositionLocalProvider(LocalChrome provides chrome) {
         Box(Modifier.fillMaxSize()) {
             NavHost(nav, startDestination = DAILY, modifier = Modifier.fillMaxSize()) {

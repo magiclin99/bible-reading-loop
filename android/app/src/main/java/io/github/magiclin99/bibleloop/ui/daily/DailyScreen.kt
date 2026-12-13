@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -137,6 +138,7 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
 
     var menu by remember { mutableStateOf(false) }
     var textSheet by remember { mutableStateOf(false) }
+    var accountSheet by remember { mutableStateOf(false) }
     var refSheet by remember { mutableStateOf<Pair<VerseRef, String?>?>(null) }
     var actions by remember { mutableStateOf<Pair<Verse, Segment>?>(null) }
     val done = "$day-${track.key}" in read
@@ -209,6 +211,11 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
                                     leadingIcon = { Icon(Icons.Default.TextFields, null) },
                                     onClick = { menu = false; textSheet = true },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("帳號與同步") },
+                                    leadingIcon = { Icon(Icons.Default.AccountCircle, null) },
+                                    onClick = { menu = false; accountSheet = true },
+                                )
                             }
                         }
                     },
@@ -271,6 +278,7 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
     }
 
     if (textSheet) ReaderSettingsSheet(app.prefs) { textSheet = false }
+    if (accountSheet) io.github.magiclin99.bibleloop.ui.AccountSheet(app) { accountSheet = false }
     refSheet?.let { (r, n) ->
         RefSheet(r, n, app.repo, onOpenInBible = { refSheet = null; onOpenInBible(it) }) { refSheet = null }
     }

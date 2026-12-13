@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -113,6 +114,7 @@ fun BibleScreen(app: AppState, current: ChapterKey, onOpenBooks: () -> Unit, onO
     val isPlayingThis = audioSession?.key == sessionKey && pos.playing
     var menu by remember { mutableStateOf(false) }
     var textSheet by remember { mutableStateOf(false) }
+    var accountSheet by remember { mutableStateOf(false) }
     var refSheet by remember { mutableStateOf<Pair<VerseRef, String?>?>(null) }
     var actions by remember { mutableStateOf<Pair<Verse, Chapter>?>(null) }
     val bookName = index?.abbr?.get(current.abbr) ?: current.abbr
@@ -149,6 +151,11 @@ fun BibleScreen(app: AppState, current: ChapterKey, onOpenBooks: () -> Unit, onO
                                 text = { Text("閱讀設定") },
                                 leadingIcon = { Icon(Icons.Default.TextFields, null) },
                                 onClick = { menu = false; textSheet = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("帳號與同步") },
+                                leadingIcon = { Icon(Icons.Default.AccountCircle, null) },
+                                onClick = { menu = false; accountSheet = true },
                             )
                         }
                     }
@@ -235,6 +242,7 @@ fun BibleScreen(app: AppState, current: ChapterKey, onOpenBooks: () -> Unit, onO
     }
 
     if (textSheet) ReaderSettingsSheet(app.prefs) { textSheet = false }
+    if (accountSheet) io.github.magiclin99.bibleloop.ui.AccountSheet(app) { accountSheet = false }
     refSheet?.let { (r, n) ->
         RefSheet(r, n, app.repo, onOpenInBible = { refSheet = null; app.openInBible(it) }) { refSheet = null }
     }

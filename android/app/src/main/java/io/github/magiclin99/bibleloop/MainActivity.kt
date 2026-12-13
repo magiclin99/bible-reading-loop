@@ -18,6 +18,10 @@ import io.github.magiclin99.bibleloop.ui.theme.ReaderStyle
 class MainActivity : ComponentActivity() {
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    // 回到 App 時拉一次雲端（另一台可能讀過了）；離開時把還沒送出的變更送掉
+    override fun onStart() { super.onStart(); (application as BibleApp).state.sync.onForeground() }
+    override fun onStop() { super.onStop(); (application as BibleApp).state.sync.onBackground() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

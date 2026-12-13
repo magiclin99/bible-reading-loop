@@ -39,11 +39,31 @@ Media3 ExoPlayer，播放器放在 Application 裡，`PlaybackService` 包 Media
 
 ```bash
 ./gradlew assembleDebug          # app/build/outputs/apk/debug/
-./gradlew assembleRelease        # 目前用 debug 金鑰簽，上架前換成自己的 keystore
+./gradlew assembleRelease        # 有簽章設定才會簽（見下）；沒有就產出未簽的 APK
 ./gradlew testDebugUnitTest      # 資料規則測試 + Robolectric 截圖（app/build/screenshots/）
 ```
 
 `bible.tsv`（搜尋與書卷目錄用的精簡經文表）由 Gradle 任務 `bibleIndex` 從 docs/data
 產生，不進版控。
 
-尚未做：跨裝置同步（網頁版的 Firebase）。進度目前只存在手機上。
+### 簽章
+
+正式金鑰**不進版控**（公開 repo）。build 依序找：環境變數 `BLR_SIGNING_STORE_FILE`
+/`_STORE_PASSWORD`/`_KEY_ALIAS`/`_KEY_PASSWORD` → `-Pblr.signing=<properties>` →
+環境變數 `BLR_SIGNING_PROPERTIES` → `~/blr-secrets/android/signing.properties`。
+properties 內容是 `storeFile`（相對於 properties 檔）、`storePassword`、`keyAlias`、`keyPassword`。
+金鑰由擁有者另外保管。憑證指紋釘在 `signing/release-cert.sha256`；
+**換金鑰等於換一個 App**：已安裝的使用者無法覆蓋更新，Google 登入也要重新登記 SHA-1。
+
+## 跨裝置同步（Google 登入）
+
+跟網頁版同一個 Firebase 專案、同一份 `progress/{uid}` 文件，所以手機與網頁的已讀標記、
+每日讀經的位置互通。不用 Firebase SDK，直接打 REST（`sync/Cloud.kt`）：
+Credential Manager 取得 Google ID token（audience 是專案的 Web client）→ Identity Toolkit
+`signInWithIdp` → Firestore REST。合併規則在 `sync/Merge.kt`，**與網頁版 `mergeRemote()`
+必須一致**（地雷 12、15），測試在 `MergeTest.kt`。
+
+- 位置只同步每日讀經的天數與新舊約；聖經分頁讀到哪章、捲動位置不同步。
+- App 沒有「設為第一天」：寫回時沿用雲端的 `startDay`，App 顯示的是計畫天數。
+- 要能登入，Firebase 專案裡須有一個 Android app：套件 `io.github.magiclin99.bibleloop`，
+  SHA-1 為正式金鑰的指紋（debug 版要另外登記 debug 金鑰的 SHA-1）。
