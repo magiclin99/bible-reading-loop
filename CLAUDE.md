@@ -62,6 +62,16 @@ align_audio.py 需要 ffmpeg 與 `pip install faster-whisper opencc-python-reimp
 餵給模型，不走 faster-whisper 內建的 PyAV —— 新版 PyAV 的 API 對不上會直接炸。
 音檔不在本站：前端直接串流 `plan.bible365.today/plan/mp3/bible/{卷號}/{章}-{英文卷名}.mp3`。
 
+### Android App（`android/`）
+原生 Kotlin + Compose，說明見 `android/README.md`。**資料直接打包 `docs/data`**
+（`app/build.gradle.kts` 的 `assets.srcDir`），所以上面任何管線改了 docs/data，
+重新建置 App 就會帶到。經文列的規則在 `ui/reader/PassageModel.kt`，是 `buildDayHTML`
+的 Kotlin 版，地雷 10/11 同樣適用；改規則要兩邊一起改。
+```bash
+cd android && ./gradlew testDebugUnitTest   # 規則測試 + Robolectric 截圖到 app/build/screenshots/
+```
+容器裡沒有 KVM，模擬器開不起來，畫面驗證靠上面的截圖；朗讀（要網路串流）只能在實機驗。
+
 ### 建置（源頭重建，需要 `../cloud-food/verses`）
 - `build_site_data.py` — 計畫 + 經文源 → docs/data
 - `scrape_oneyear.py` — 抓讀經計畫
