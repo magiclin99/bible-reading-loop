@@ -55,6 +55,16 @@ properties 內容是 `storeFile`（相對於 properties 檔）、`storePassword`
 金鑰由擁有者另外保管。憑證指紋釘在 `signing/release-cert.sha256`；
 **換金鑰等於換一個 App**：已安裝的使用者無法覆蓋更新，Google 登入也要重新登記 SHA-1。
 
+### 自動建置與發佈
+
+`.github/workflows/android-release.yml`：推上 `main` 且動到 `android/` 或 `docs/data/` 時，跑測試、
+用正式金鑰建 APK、比對憑證指紋與版本，發佈成 GitHub Release（tag `android-v1.0.N`，versionCode
+`1000 + N`，N 是 workflow 的 run number）。最新版永遠在
+<https://github.com/magiclin99/bible-reading-loop/releases/latest/download/bible-loop.apk>。
+也可以在 Actions 頁手動執行。簽章用的四個 repository secrets 由擁有者跑
+`bash android/scripts/set-ci-secrets.sh` 設定（讀 `~/blr-secrets/android`）；沒設定時 workflow
+什麼都不發佈。
+
 ## 跨裝置同步（Google 登入）
 
 跟網頁版同一個 Firebase 專案、同一份 `progress/{uid}` 文件，所以手機與網頁的已讀標記、

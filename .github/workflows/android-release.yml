@@ -1,0 +1,212 @@
+# 每次推上 main、而且動到 App 或它打包的資料時：跑測試、建正式簽章的 APK、發佈成 GitHub Release。
+#
+#   bible-loop.apk (+ .sha256)
+# Release 標成 latest，所以這個連結永遠是最新版：
+#   https://github.com/magiclin99/bible-reading-loop/releases/latest/download/bible-loop.apk
+#
+# 版本：N = 這個 workflow 的 run number（+ repository variable BLR_BUILD_OFFSET，預設 0）。
+# versionName 1.0.N、tag android-v1.0.N、versionCode 1000 + N。每次都比上一次大，所以能直接覆蓋安裝。
+# 重跑同一個 run 會沿用同一個 N；prepare 會拒絕發佈不比最新 release 新的版本。
+#
+# 需要的 repository secrets（android/scripts/set-ci-secrets.sh 從 ~/blr-secrets/android 設定）：
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# 少任何一個，這次 run 會成功結束並留下提示，什麼都不建也不發佈：絕不發佈未簽章或 debug 簽章的 APK。
+# 簽章會和 android/signing/release-cert.sha256 比對，不符就失敗。
+#
+# 安全：只在 push 到 main，或擁有者手動執行 main 時跑（不跑 pull request，外人的程式碼碰不到 secrets）。
+# secrets 只給簽章那一步；金鑰檔寫在 runner 的暫存目錄，job 結束前刪掉。
+name: Android release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "docs/data/**"
+      - ".github/workflows/android-release.yml"
+  workflow_dispatch:
+
+permissions: {}   # 預設什麼權限都沒有，各 job 自己要
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false   # 發佈中不可中斷；較新的 push 會排隊
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.actor == github.repository_owner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.secrets.outputs.configured }}
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - id: secrets
+        env:
+          HAS_1: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_2: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_3: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_4: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          missing=""
+          [ "$HAS_1" = true ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ "$HAS_2" = true ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ "$HAS_3" = true ] || missing="$missing ANDROID_KEY_ALIAS"
+          [ "$HAS_4" = true ] || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -z "$missing" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Nothing published::Signing secrets missing:$missing. Run android/scripts/set-ci-secrets.sh (owner), then push again or run this workflow by hand."
+          fi
+      - id: version
+        if: steps.secrets.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OFFSET: ${{ vars.BLR_BUILD_OFFSET }}
+        run: |
+          set -euo pipefail
+          case "${OFFSET:-0}" in ''|*[!0-9]*) echo "BLR_BUILD_OFFSET must be a whole number" >&2; exit 1 ;; esac
+          n=$(( GITHUB_RUN_NUMBER + ${OFFSET:-0} ))
+          version="1.0.$n"
+          build=$(( 1000 + n ))
+          latest="$(gh release list -R "$GITHUB_REPOSITORY" --limit 50 --json tagName -q '.[].tagName' 2>/dev/null \
+                    | sed -n 's/^android-v//p' | sort -V | tail -n1 || true)"
+          if [ -n "$latest" ]; then
+            newest="$(printf '%s\n%s\n' "$latest" "$version" | sort -V | tail -n1)"
+            if [ "$version" = "$latest" ] || [ "$newest" != "$version" ]; then
+              echo "::error::Version $version is not newer than the latest release ($latest). If this run was already published, there is nothing to do. Otherwise raise the repository variable BLR_BUILD_OFFSET."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "一年讀經 $version (build $build), previous release ${latest:-none}"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.configured == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: android
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      # ubuntu-latest 預裝 Android SDK（ANDROID_HOME）；缺的 platform / build-tools 由 AGP 自己下載。
+      - name: Test
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Write the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/blr-release.jks"
+      - name: Build the signed APK
+        env:
+          BLR_SIGNING_STORE_FILE: ${{ runner.temp }}/blr-release.jks
+          BLR_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BLR_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BLR_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease "-Pblr.versionCode=$BUILD" "-Pblr.versionName=$VERSION"
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/blr-release.jks"
+      - name: Check the signature and version
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          [ -f "$apk" ] || { echo "no signed APK at $apk (unsigned builds are named app-release-unsigned.apk)" >&2; exit 1; }
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          "$bt/apksigner" verify --min-sdk-version 26 "$apk"
+          want="$(tr -d ' \n' < signing/release-cert.sha256)"
+          got="$("$bt/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          signers="$("$bt/apksigner" verify --print-certs "$apk" | grep -c '^Signer #[0-9]* certificate SHA-256' || true)"
+          if [ "$signers" != 1 ] || [ "$got" != "$want" ]; then
+            echo "APK is not signed with the release key (got: $got, want: $want)" >&2; exit 1
+          fi
+          badging="$("$bt/aapt2" dump badging "$apk" | head -n1)"
+          echo "$badging"
+          case "$badging" in *"versionCode='$BUILD'"*"versionName='$VERSION'"*) ;; *) echo "wrong version in APK" >&2; exit 1 ;; esac
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$apk" "$RUNNER_TEMP/out/bible-loop.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android
+          path: ${{ runner.temp }}/out/bible-loop.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # 建 release 與 tag
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # 版本說明要列出上一版之後的 commit
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android
+          path: ${{ runner.temp }}/release
+      - name: Checksum
+        working-directory: ${{ runner.temp }}/release
+        run: sha256sum bible-loop.apk > bible-loop.apk.sha256 && cat bible-loop.apk.sha256
+      - name: Write the release notes
+        run: |
+          set -euo pipefail
+          prev="$(gh release list -R "$GITHUB_REPOSITORY" --limit 50 --json tagName -q '.[].tagName' 2>/dev/null \
+                  | grep '^android-v' | sort -V | tail -n1 || true)"
+          if [ -n "$prev" ] && git rev-parse -q --verify "refs/tags/$prev" >/dev/null; then
+            range="$prev..$GITHUB_SHA"; since="（${prev#android-v} 之後）"
+          else
+            range="-15 $GITHUB_SHA"; since=""
+          fi
+          # shellcheck disable=SC2086
+          git log --no-merges --format='%s' $range -- android docs/data | awk '!seen[$0]++' > "$RUNNER_TEMP/changes.txt"
+          total="$(wc -l < "$RUNNER_TEMP/changes.txt" | tr -d ' ')"
+          {
+            echo "一年讀經 Android 版新版本。在手機上下載 **bible-loop.apk** 並打開即可安裝，會直接覆蓋舊版、進度保留。"
+            if [ "$total" -gt 0 ]; then
+              echo
+              echo "變更$since："
+              echo
+              head -n 12 "$RUNNER_TEMP/changes.txt" | sed 's/^/- /'
+              [ "$total" -le 12 ] || echo "- …以及另外 $((total - 12)) 項較小的變更"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      # 先建成草稿、檔案上傳完再一次公開，不會有人看到缺檔的 release。
+      - name: Publish
+        run: |
+          set -euo pipefail
+          tag="android-v$VERSION"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null | grep -qx true; then
+            gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes   # 上次失敗留下的草稿
+          fi
+          gh release create "$tag" "$RUNNER_TEMP"/release/* -R "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "一年讀經 Android $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "::notice title=Published::一年讀經 Android $VERSION: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"
