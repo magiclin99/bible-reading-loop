@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -86,6 +87,7 @@ object Parse {
         ch = o["ch"]!!.num,
         s = o["s"]!!.jsonPrimitive.double,
         e = (o["e"] as? JsonPrimitive)?.doubleOrNull,
+        eof = (o["eof"] as? JsonPrimitive)?.intOrNull == 1,
         cues = o.arr("c").map {
             val a = it.jsonArray
             Cue(a[0].jsonPrimitive.double, a[1].jsonPrimitive.double, a[2].num, a[3].num, a[4].num)

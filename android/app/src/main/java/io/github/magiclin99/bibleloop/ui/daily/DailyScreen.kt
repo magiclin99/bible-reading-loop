@@ -57,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
@@ -176,10 +178,14 @@ fun DailyScreen(app: AppState, onOpenSchedule: () -> Unit, onOpenInBible: (Verse
                         }
                     },
                     actions = {
-                        TextButton(onClick = { app.setTrack(track.other) }) {
-                            Icon(Icons.Default.SwapHoriz, null, tint = rc.track(track), modifier = Modifier.size(18.dp))
+                        // 顯示「按下去會切到哪一約」：配上 ⇄ 圖示，顯示目前這一約會被讀成反向
+                        TextButton(
+                            onClick = { app.setTrack(track.other) },
+                            modifier = Modifier.semantics { contentDescription = "切換到${track.other.label}" },
+                        ) {
+                            Icon(Icons.Default.SwapHoriz, null, tint = rc.track(track.other), modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(track.label, color = rc.track(track), fontWeight = FontWeight.Bold)
+                            Text(track.other.label, color = rc.track(track.other), fontWeight = FontWeight.Bold)
                         }
                         IconButton(enabled = curSeg?.audio?.isNotEmpty() == true, onClick = {
                             val seg = curSeg ?: return@IconButton

@@ -99,7 +99,8 @@ class Repository(private val context: Context) {
         if (clips.size <= 1) return clips
         val first = clips.first()
         val end = if (clips.any { it.e == null }) null else clips.maxOf { it.e!! }
-        return listOf(first.copy(s = clips.minOf { it.s }, e = end, cues = clips.flatMap { it.cues }.distinct().sortedBy { it.s }))
+        return listOf(first.copy(s = clips.minOf { it.s }, e = end, eof = clips.any { it.eof },
+            cues = clips.flatMap { it.cues }.distinct().sortedBy { it.s }))
     }
 
     suspend fun search(query: String, scope: Track?): List<SearchHit> {

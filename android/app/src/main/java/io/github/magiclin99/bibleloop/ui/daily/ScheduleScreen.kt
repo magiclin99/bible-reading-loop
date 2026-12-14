@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -24,6 +25,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -59,11 +61,13 @@ fun ScheduleScreen(app: AppState, onBack: () -> Unit, onPick: (Int, Track) -> Un
     Scaffold(
         modifier = Modifier.nestedScroll(behavior.nestedScrollConnection),
         topBar = {
-            Column {
+            // 整塊要有底色：清單捲上來時會畫進 contentPadding 區，透明的進度列會被蓋到
+            Surface(color = MaterialTheme.colorScheme.surface) { Column {
                 TopAppBar(
                     title = { Text("日程表") },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
                     scrollBehavior = behavior,
+                    colors = TopAppBarDefaults.topAppBarColors(scrolledContainerColor = MaterialTheme.colorScheme.surface),
                 )
                 PrimaryTabRow(selectedTabIndex = track.ordinal) {
                     Track.entries.forEach { t ->
@@ -83,7 +87,8 @@ fun ScheduleScreen(app: AppState, onBack: () -> Unit, onPick: (Int, Track) -> Un
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            } }
         },
     ) { inner ->
         LazyColumn(state = list, contentPadding = inner, modifier = Modifier.fillMaxSize()) {

@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import io.github.magiclin99.bibleloop.data.AudioClip
@@ -62,7 +63,12 @@ data class PlayPos(
 class AudioController(private val context: Context, private val scope: CoroutineScope) {
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(
-            DefaultMediaSourceFactory(context, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true))
+            DefaultMediaSourceFactory(
+                context,
+                // 音檔是 VBR（靜音段用低位元率）。用 CBR 或 Xing 目錄估位置，跳完回報的時間會比
+                // 實際快 0～2 秒，片段照 e 切就吃掉最後一兩秒。逐格建索引才跳得準。
+                DefaultExtractorsFactory().setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING),
+            )
         )
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
@@ -162,11 +168,11 @@ class AudioController(private val context: Context, private val scope: Coroutine
 
     private fun item(s: AudioSession, c: AudioClip, i: Int): MediaItem = MediaItem.Builder()
         .setMediaId("${s.key}#$i")
-        .setUri(Uri.parse(AUDIO_BASE + c.file.split('/').joinToString("/") { Uri.encode(it) } + ".mp3"))
+        .setUri(Uri.parse(audioUrl(c.file)))
         .setClippingConfiguration(
             MediaItem.ClippingConfiguration.Builder()
                 .setStartPositionMs((c.s * 1000).toLong())
-                .setEndPositionMs(c.e?.let { (it * 1000).toLong() } ?: C.TIME_END_OF_SOURCE)
+                .setEndPositionMs(c.stopAt?.let { (it * 1000).toLong() } ?: C.TIME_END_OF_SOURCE)
                 .build()
         )
         .setMediaMetadata(
@@ -242,11 +248,15 @@ class AudioController(private val context: Context, private val scope: Coroutine
         var before = 0.0
         for (j in 0 until i) before += clipLen(j, s.clips[j])
         val total = s.clips.withIndex().sumOf { (j, x) -> clipLen(j, x) }
-        _pos.value = PlayPos(s.key, i, c.s + inClip, before + inClip, total, player.playWhenReady)
+        // eof 的片段會播過 e 一點點（播到檔尾），進度別超出
+        _pos.value = PlayPos(s.key, i, c.s + inClip, (before + inClip).coerceAtMost(total), total, player.playWhenReady)
     }
 
     companion object {
         const val AUDIO_BASE = "https://plan.bible365.today/plan/mp3/bible/"
+
+        /** docs/data 的 f 已經是編碼過的路徑（如 `14/20-2%20Chronicles`），照網頁版原樣接上，不可再編一次 */
+        fun audioUrl(file: String) = "$AUDIO_BASE$file.mp3"
         /** 提示比實際發音略早，晚一點才換高亮（同網頁版） */
         const val LEAD = 0.18
         val RATES = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)

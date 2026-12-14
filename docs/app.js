@@ -946,7 +946,9 @@ function advance() {
 function tick() {
   const c = ap.clips[ap.i];
   if (!c || !ap.src) return;
-  if (!audio.paused && audio.currentTime >= clipEnd(c) - 0.05 && audio.readyState >= 2) {
+  // 唸到章末的片段（eof）播到檔尾，交給 ended 換下一段：音檔是 VBR，跳轉後
+  // currentTime 會比實際快 0～2 秒，照 e 切會吃掉最後一兩秒（見 apply_audio.py）
+  if (!c.eof && !audio.paused && audio.currentTime >= clipEnd(c) - 0.05 && audio.readyState >= 2) {
     advance();
     return;
   }

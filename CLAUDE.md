@@ -185,6 +185,14 @@ python3 apply_outline.py  # outline.tsv → docs/data，可重複執行
     自己呼叫的 `pause()` 也會觸發 `pause` 事件，用 `ap.holdUntil` 擋掉，不然會被
     當成使用者按了暫停。
 
+20. **音檔是 VBR，跳轉後的時間不準，唸到章末的片段不可照 `e` 切**。靜音段用低
+    位元率壓縮，播放器跳到某秒只能估位置，跳完回報的時間比實際快 0～2 秒（實測
+    Chrome：代下36 跳到 300 秒快 2.0 秒），照 `e` 切就吃掉最後一兩秒（使用者聽到
+    「最後一句唸到一半就跳走」）。所以 `apply_audio.py` 給唸到章末的片段加
+    `eof: 1`，前端播到檔尾、交給 `ended` 換段；`e` 只用來算長度。App 另外用
+    `Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING` 跳得準。量時間別用 `ffmpeg -ss`
+    當真實時間的唯一根據，要從頭解碼比對。
+
 ## 驗證真的動起來
 
 改完務必實跑，不能只看程式碼：

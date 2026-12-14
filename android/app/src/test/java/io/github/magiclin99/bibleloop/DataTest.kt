@@ -81,4 +81,21 @@ class DataTest {
         assertNull(RefParser.parse("神愛世人", names, chs, vs))
         assertNotNull(RefParser.parse("約 3 16", names, chs, vs))
     }
+
+    /** 書名有空格的書卷（撒上、代下、林前…）：f 已編碼，重複編碼會變 %2520 而 404 */
+    @Test fun audioUrlNotDoubleEncoded() {
+        assertEquals(
+            "https://plan.bible365.today/plan/mp3/bible/14/20-2%20Chronicles.mp3",
+            io.github.magiclin99.bibleloop.audio.AudioController.audioUrl("14/20-2%20Chronicles"),
+        )
+    }
+
+    /** 唸到章末的片段播到檔尾，不在 e 切；章中間結束的照 e 切（VBR 跳轉誤差，見 apply_audio.py） */
+    @Test fun chapterEndClipsPlayToEof() {
+        val ot = day(182)[Track.OT]!!.audio            // 代下 33:1–36:23，四章都唸到章末
+        assertTrue(ot.all { it.eof && it.stopAt == null && it.e != null })
+        val mid = (1..364).asSequence().flatMap { d -> day(d).values.asSequence().flatMap { it.audio } }
+            .first { !it.eof && it.e != null }
+        assertEquals(mid.e, mid.stopAt)
+    }
 }

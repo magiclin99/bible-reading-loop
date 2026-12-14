@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -36,7 +38,7 @@ class ScreenshotTest {
         waitText("第 1 天")
         waitText("第 1 章")
         shot("01-daily-nt")
-        rule.onNodeWithText("新約").performClick()
+        rule.onNodeWithText("舊約").performClick()
         waitText("創世記 1:1-23")
         shot("02-daily-ot")
         // 點有註解的經節展開註解
@@ -56,6 +58,9 @@ class ScreenshotTest {
         rule.onNodeWithText("日程表").performClick()
         waitText("已讀 0")
         shot("06-schedule")
+        // 往上捲：清單不可從進度列底下透出來
+        rule.onNodeWithText("第 4 天", substring = true).performTouchInput { swipeUp(durationMillis = 400) }
+        shot("06b-schedule-scrolled")
     }
 
     @Test fun themes() {

@@ -6,6 +6,7 @@ apply_audio.py — 把 audio.tsv 編譯進 docs/data
   audio  [{"f": "01/01-Genesis",   音檔，前端補成 …/mp3/bible/{f}.mp3
            "bk": "創世記", "ch": 1,
            "s": 47.38, "e": 349.71,  只播這一段（日段常從章的中間開始或結束）
+           "eof": 1,                 唸到章末：播到檔尾，不在 e 切（見下）
            "c": [[起, 迄, 節, 種類, 序], ...]}, ...]   跟著高亮的提示
                                      種類 0 = 經文：序 0 = 整節，K = 被綱目切開的第 K 塊
                                      種類 1 = 綱目：序 = 這一節的第幾條綱目
@@ -15,6 +16,15 @@ apply_audio.py — 把 audio.tsv 編譯進 docs/data
 加上 audio_asr.tsv（align_audio.py 用語音辨識補的洞）。兩份都沒有時間的章
 只能整章播，不帶提示（"s": 0, "e": null）。
 
+每卷書第一章從第 1 節開始的片段，s 一律是 0：檔頭是一段音樂與書名，來源
+時間軸從第一條綱目才開始標，而且有的標晚了（拉1:1 綱目標 29.64 秒，「壹」其實
+在 27.3 秒，聽起來從「之人」開始）。
+
+eof：片段唸到該章最後一節時加上，前端要播到檔尾，不可在 e 切。音檔是 VBR，
+播放器跳轉只能估位置，跳完回報的時間會比實際快 0～2 秒（實測 Chrome：代下36
+跳到 300 秒快 2.0 秒），照 e 切就會吃掉最後一兩秒；來源的 e 本身也比唸完早
+0.05～0.2 秒。e 仍保留，給前端算片段長度用。
+
 跑：  python apply_audio.py      （可重複執行）
 """
 import collections
@@ -23,6 +33,7 @@ import urllib.parse
 from pathlib import Path
 
 from build_audio import ORDER
+from corpus import load as load_corpus
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "docs" / "data"
@@ -80,7 +91,9 @@ def load_tsv(include_asr=True):
 # 片段的起訖。來源時間軸偶有漏節（見 build_audio.misaligned），起訖那一節
 # 沒有時間時，用前一節的結束／後一節的開始推估 —— 寧可多唸半句，不可漏唸。
 # 回傳 (秒數, 是否推估)。
-def clip_start(allc, lo):
+def clip_start(allc, lo, ch=None):
+    if ch == 1 and lo == 1:
+        return 0.0, False       # 每卷書第一章：從檔頭播，前面的音樂與書名一起播
     own = [c[0] for c in allc if c[2] == lo and c[3] != 2]
     if lo == 1:
         own += [c[0] for c in allc if c[3] == 2]       # 從頭唸：連章標題一起
@@ -102,6 +115,7 @@ def main():
     if not TSV.exists():
         raise SystemExit(f"找不到 {TSV}，請先跑 python build_audio.py")
     cues = load_tsv()
+    vmax = load_corpus()[0]
     n_clip = n_bare = n_cue = n_guess = 0
     for f in sorted(DATA.glob("day-*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
@@ -124,8 +138,10 @@ def main():
                     clip.update(s=0, e=None, c=[])      # 沒有時間軸：整章播
                     n_bare += 1
                 else:
-                    (st, g1), (en, g2) = clip_start(allc, lo), clip_end(allc, hi)
+                    (st, g1), (en, g2) = clip_start(allc, lo, ch), clip_end(allc, hi)
                     clip.update(s=st, e=en, c=[list(c) for c in sorted(mine)])
+                    if hi == vmax[(ab, ch)]:
+                        clip["eof"] = 1
                     n_cue += len(mine)
                     n_guess += g1 or g2
                 clips.append(clip)

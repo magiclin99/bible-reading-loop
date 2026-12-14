@@ -34,7 +34,10 @@ data class Verse(
 /** 朗讀提示：[起, 迄) 秒，對到第 v 節的哪一塊。kind 0 經文 / 1 綱目 / 2 章標題。 */
 data class Cue(val s: Double, val e: Double, val v: Int, val kind: Int, val idx: Int)
 
-/** 一個音檔裡要播的一段（一章一個 mp3）。e = null 表示播到檔尾。 */
+/**
+ * 一個音檔裡要播的一段（一章一個 mp3）。e = null 表示播到檔尾。
+ * eof = 唸到章末：播到檔尾，不在 e 切（e 只拿來算長度；原因見 apply_audio.py 檔頭）。
+ */
 data class AudioClip(
     val file: String,
     val book: String,
@@ -42,7 +45,11 @@ data class AudioClip(
     val s: Double,
     val e: Double?,
     val cues: List<Cue>,
-)
+    val eof: Boolean = false,
+) {
+    /** 實際要停的地方；null = 播到檔尾 */
+    val stopAt: Double? get() = if (eof) null else e
+}
 
 /** 一天一條軌道的分量。 */
 data class Segment(
