@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+dist/
+
+# 簽章金鑰永不進 repo（在 ~/blr-secrets）
+*.jks
+*.keystore
+signing.properties
