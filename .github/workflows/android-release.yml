@@ -133,15 +133,20 @@ jobs:
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release.apk
           [ -f "$apk" ] || { echo "no signed APK at $apk (unsigned builds are named app-release-unsigned.apk)" >&2; exit 1; }
-          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          # 固定用 36.0.0（與 compileSdk 同代）。不取「最新的」：runner 上最新的 build-tools 輸出格式不同，
+          # 第一次發佈時抓不到指紋（android-v1.0.2 那次）。
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          [ -x "$bt/apksigner" ] || { echo "build-tools 36.0.0 not found; installed:" >&2; ls "$ANDROID_HOME/build-tools" >&2; exit 1; }
           "$bt/apksigner" verify --min-sdk-version 26 "$apk"
+          certs="$("$bt/apksigner" verify --print-certs "$apk")"
+          echo "$certs"   # 憑證資訊是公開的，印出來方便除錯
           want="$(tr -d ' \n' < signing/release-cert.sha256)"
-          got="$("$bt/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-          signers="$("$bt/apksigner" verify --print-certs "$apk" | grep -c '^Signer #[0-9]* certificate SHA-256' || true)"
+          got="$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          signers="$(printf '%s\n' "$certs" | grep -c '^Signer #[0-9]* certificate SHA-256' || true)"
           if [ "$signers" != 1 ] || [ "$got" != "$want" ]; then
             echo "APK is not signed with the release key (got: $got, want: $want)" >&2; exit 1
           fi
-          badging="$("$bt/aapt2" dump badging "$apk" | head -n1)"
+          badging="$("$bt/aapt2" dump badging "$apk" | sed -n 1p)"   # 不用 head：提早關管線會讓 aapt2 收到 SIGPIPE
           echo "$badging"
           case "$badging" in *"versionCode='$BUILD'"*"versionName='$VERSION'"*) ;; *) echo "wrong version in APK" >&2; exit 1 ;; esac
           mkdir -p "$RUNNER_TEMP/out"
