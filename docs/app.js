@@ -8,6 +8,9 @@ const LS_STAMPS = 'blr:stamps';    // 已讀標記的時間戳，跨裝置合併
 const LS_SYNC  = 'blr:sync';       // 這台裝置登入過同步 -> 開機時才載 Firebase
                                    // 'link' = 剛登入，位置還沒跟帳號對過；'1' = 已對過
 const LS_ONETAP = 'blr:onetap';    // 關掉過 One Tap 或登出過 -> 不再自動跳登入
+const LS_VIEW  = 'blr:view';       // 'daily' | 'bible'：上次停在哪個分頁
+const LS_BIBLE = 'blr:bible';      // 聖經分頁讀到哪：{ab, ch, top}
+const LS_PREFS = 'blr:prefs';      // 閱讀設定：{theme, size, lh, serif}（index.html 開頭先套一次）
 
 // ── Deep link ────────────────────────────────────────────────
 // #ref=創5:1 或 #ref=伯9:5&n=1
@@ -32,6 +35,8 @@ let peekView = !!PEEK;
 // ── State ────────────────────────────────────────────────────
 // posAt：閱讀位置（startDay/currentDay/currentTrack）最後一次被使用者改動的
 // 時間，跨裝置同步時整組比新舊。
+// startDay 是舊版「設為第一天」留下的，現在天數就是計畫的天數（同 App）；
+// 它只為與雲端文件相容而原樣保留、原樣寫回，不再影響顯示。
 const defaults = { startDay: 1, currentDay: 1, currentTrack: 'nt', scroll: {}, posAt: 0 };
 let state = loadState();
 let read  = loadRead();
@@ -47,7 +52,24 @@ const vkey = (bk, ch, v) => `${bk}-${ch}-${v}`;
 // 收合中的綱目。只放記憶體：每次開啟都是「綱目＋經文」全展開，也不必碰
 // localStorage（查考分頁不可寫 state，見 saveState）。
 const folded = new Set();          // key = fkey(日段內的綱目序號)
-const fkey = (sec) => `${state.currentDay}-${state.currentTrack}-${sec}`;
+const fkey = (sec) => `${cur.key}-${sec}`;
+
+// ── 每日讀經 / 聖經 ──────────────────────────────────────────
+// 兩個分頁共用同一個閱讀區與同一套經文顯示（綱目、註解、朗讀）。聖經分頁讀到
+// 哪章、在哪個分頁都只存本機、不跨裝置同步（同 App）。查考分頁一律不寫（同 saveState）。
+let view = PEEK ? 'daily' : (lsGet(LS_VIEW) === 'bible' ? 'bible' : 'daily');
+let bpos = loadBible();
+let cur = { key: '', verses: [] };  // 目前頁面上的日段或章：註解展開、綱目收合、朗讀用
+let renderTok = 0;                  // 載入中又換頁時，只讓最後一次 render 畫上去
+
+function loadBible() {
+  try { const b = JSON.parse(lsGet(LS_BIBLE) || 'null'); if (b && b.ab && b.ch) return b; } catch {}
+  return { ab: '創', ch: 1, top: 0 };
+}
+function saveBible() {
+  if (PEEK) return;
+  lsSet(LS_BIBLE, JSON.stringify(bpos));
+}
 
 function loadState() {
   let s;
@@ -93,8 +115,7 @@ function saveRead() {
 }
 
 // ── Day numbering (loop) ─────────────────────────────────────
-// startDay only relabels; reading order is the natural cyclic 1..TOTAL.
-const userDayOf = (orig) => ((orig - state.startDay + TOTAL) % TOTAL) + 1;
+// 天數就是計畫的天數（拿掉了「設為第一天」，見 defaults 的說明）。
 const nextOrig  = (orig) => (orig % TOTAL) + 1;
 const prevOrig  = (orig) => ((orig - 2 + TOTAL) % TOTAL) + 1;
 const readKey   = (orig, track) => `${orig}-${track}`;
@@ -140,11 +161,37 @@ const el = (id) => document.getElementById(id);
 const pager = el('pager'), page = el('page');
 
 // ── Render ───────────────────────────────────────────────────
-async function render(slideDir) {
+function render(slideDir) { return view === 'bible' ? renderBible(slideDir) : renderDaily(slideDir); }
+
+const trackLabel = (t) => t === 'nt' ? '新約' : '舊約';
+
+// 頂列、底列、分頁列跟著分頁換。每日讀經：日程／天數／切新舊約／前後一天＋標記讀完；
+// 聖經：書卷目錄／書卷與章／搜尋／前後一章＋目錄。
+function setChrome() {
+  const bible = view === 'bible';
+  document.body.classList.toggle('bible', bible);
+  document.querySelectorAll('#tabs .tab').forEach(b => {
+    const on = b.dataset.view === view;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-current', on ? 'page' : 'false');
+  });
+  el('btn-track').hidden = bible;
+  el('btn-search').hidden = !bible;
+  el('btn-browse').setAttribute('aria-label', bible ? '書卷目錄' : '瀏覽全部日程');
+  el('btn-browse').title = bible ? '書卷目錄' : '全部日程';
+  el('bar-center').classList.toggle('pick', bible);
+  if (bible) { el('bar-center').setAttribute('role', 'button'); el('bar-center').tabIndex = 0; }
+  else { el('bar-center').removeAttribute('role'); el('bar-center').removeAttribute('tabindex'); }
+}
+
+async function renderDaily(slideDir) {
+  const tok = ++renderTok;
   const orig = state.currentDay;
   let day;
   try { day = await loadDay(orig); }
-  catch { page.innerHTML = `<p style="text-align:center;color:var(--ink-soft)">載入失敗，請檢查網路。</p>`; return; }
+  catch { if (tok === renderTok) page.innerHTML = `<p style="text-align:center;color:var(--ink-soft)">載入失敗，請檢查網路。</p>`; return; }
+  if (tok !== renderTok) return;
+  setChrome();
 
   const track = pickTrack(day);
   state.currentTrack = track;
@@ -155,28 +202,40 @@ async function render(slideDir) {
     el('bar-day').textContent = '查考';
     el('bar-ref').textContent = `${index.abbr[PEEK.abbr]} ${PEEK.ch}:${PEEK.v}`;
   } else {
-    el('bar-day').textContent = `第 ${userDayOf(orig)} 天`;
+    el('bar-day').textContent = `第 ${orig} 天`;
     el('bar-ref').textContent = t ? t.ref : '（無內容）';
   }
   updateProgress(track);
+  // 切換鈕顯示「按下去會到哪」，顏色也是那一約的（同 App）
   const other = track === 'nt' ? 'ot' : 'nt';
   const tk = el('btn-track');
-  tk.className = `track-toggle ${track}`;
-  tk.textContent = track === 'nt' ? '新約' : '舊約';
-  tk.title = `切換到${other === 'nt' ? '新約' : '舊約'}`;
+  tk.className = `track-toggle ${other}`;
+  tk.textContent = trackLabel(other);
+  tk.title = `切換到${trackLabel(other)}`;
+  tk.setAttribute('aria-label', tk.title);
 
-  // read button
-  const done = isRead(orig, track);
-  const rb = el('btn-read');
-  rb.className = `read-btn${done ? ' done' : ''}`;
-  rb.textContent = done ? `✓ ${track === 'nt' ? '新約' : '舊約'}已讀完` : `標記${track === 'nt' ? '新約' : '舊約'}讀完`;
+  // footer
+  el('btn-prev').textContent = '‹ 前一天';
+  el('btn-prev').setAttribute('aria-label', '前一天');
+  el('btn-next').textContent = '下一天 ›';
+  el('btn-next').setAttribute('aria-label', '下一天');
+  el('btn-prev').disabled = el('btn-next').disabled = false;
+  renderReadBtn();
 
   // body
+  cur = { key: `${orig}-${track}`, verses: t ? t.verses : [] };
   page.innerHTML = buildDayHTML(day, track);
   syncFold();
   page.className = slideDir === 'next' ? 'slide-left' : slideDir === 'prev' ? 'slide-right' : '';
+  placeScroll();
 
-  // scroll: 定位高亮 > 還原上次位置 > 回到頂端（三者互斥，不可各自搶捲動）
+  saveState();
+  prefetch(orig);
+  audioOnRender('daily', cur.key, (t && t.audio) || []);
+}
+
+// scroll: 定位高亮 > 還原上次位置 > 回到頂端（三者互斥，不可各自搶捲動）
+function placeScroll() {
   if (pendingFlash) {
     const f = pendingFlash; pendingFlash = null;
     flashTo(f.book, f.ch, f.v, f.note);
@@ -185,10 +244,20 @@ async function render(slideDir) {
   } else {
     pager.scrollTop = 0;
   }
+}
 
-  saveState();
-  prefetch(orig);
-  audioOnRender(day, track);
+function renderReadBtn() {
+  const rb = el('btn-read');
+  if (view === 'bible') {
+    rb.className = 'read-btn toc';
+    rb.textContent = '書卷目錄';
+    rb.setAttribute('aria-label', '書卷目錄');
+    return;
+  }
+  const done = isRead(state.currentDay, state.currentTrack), label = trackLabel(state.currentTrack);
+  rb.className = `read-btn${done ? ' done' : ''}`;
+  rb.textContent = done ? `✓ ${label}已讀完` : `標記${label}讀完`;
+  rb.setAttribute('aria-label', rb.textContent);
 }
 
 // overall accumulation strip under the top bar
@@ -207,22 +276,25 @@ function pickTrack(day) {
 
 function buildDayHTML(day, track) {
   const t = day[track];
-  if (!t) return `<p style="text-align:center;color:var(--ink-soft)">這一天沒有${track === 'nt' ? '新約' : '舊約'}內容。</p>`;
-
-  // Book name + range live in the fixed top bar; only label books inline when
-  // a day spans more than one book (so the two books can be told apart).
-  const multiBook = new Set(t.verses.map(v => v.book)).size > 1;
+  if (!t) return `<p style="text-align:center;color:var(--ink-soft)">這一天沒有${trackLabel(track)}內容。</p>`;
 
   // In-page header: book progress (near milestone) + running total (accumulation)
   const bp = bookProgress(day.day, track);
   const total = trackTotal(track), done = trackRead(track);
   const bookPct = bp.total ? Math.round(bp.readN / bp.total * 100) : 0;
-  const trackName = track === 'nt' ? '新約' : '舊約';
-  let h = `<div class="day-head">
+  return `<div class="day-head">
       <div class="dh-title">${escapeHTML(bp.book)}</div>
       <div class="dh-bookbar ${track}"><span style="width:${bookPct}%"></span></div>
-      <div class="dh-sub">本卷 第 ${bp.pos} / ${bp.total} 天　·　${trackName}累積 ${done} / ${total}</div>
-    </div>`;
+      <div class="dh-sub">本卷 第 ${bp.pos} / ${bp.total} 天　·　${trackLabel(track)}累積 ${done} / ${total}</div>
+    </div>` + passageHTML(t.verses);
+}
+
+// 一段經文（一天的日段或聖經的一章）：章標、綱目、經文、展開中的註解。
+function passageHTML(verses) {
+  // Book name + range live in the fixed top bar; only label books inline when
+  // a day spans more than one book (so the two books can be told apart).
+  const multiBook = new Set(verses.map(v => v.book)).size > 1;
+  let h = '';
   // 綱目與經文是平鋪的兄弟節點：[綱目][經文區塊][綱目][經文區塊]…
   // 每個 .ol-body 記著它屬於哪一條綱目（data-sec），收合就是藏掉 body。
   // 章標、卷標放在 body 之外，全部收合後仍留著當路標。
@@ -231,19 +303,19 @@ function buildDayHTML(day, track) {
   const openBody  = () => { if (!bodyOpen) { h += `<div class="ol-body" data-sec="${sec}">`; bodyOpen = true; } };
   const closeBody = () => { if (bodyOpen) { h += `</div>`; bodyOpen = false; } };
   const heading = (lv, text, carry, at) => { closeBody(); sec = nSec++; h += outlineHTML(sec, lv, text, carry, at); };
-  for (const vs of t.verses) {
+  for (const vs of verses) {
     if (vs.book !== curBook) {           // book change within a day (cross-book)
       curBook = vs.book; curCh = null;
       if (multiBook) {
         closeBody();
-        h += `<div class="book-mark" style="text-align:center;font-weight:800;font-size:18px;margin:22px 0 4px">${vs.book}</div>`;
+        h += `<div class="book-mark">${escapeHTML(vs.book)}</div>`;
       }
     }
     if (vs.ch !== curCh) {
       curCh = vs.ch;
       const unit = vs.abbr === '詩' ? '篇' : '章';
       closeBody();
-      h += `<div class="ch-mark" data-bk="${escapeHTML(vs.book)}" data-ch="${curCh}" style=""font-weight:700;color:var(--ink-soft);margin:16px 0 4px;font-size:14px">第 ${curCh} ${unit}</div>`;
+      h += `<div class="ch-mark" data-bk="${escapeHTML(vs.book)}" data-ch="${curCh}">第 ${curCh} ${unit}</div>`;
     }
     for (const [lv, text] of vs.carry || []) heading(lv, text, true);
 
@@ -256,7 +328,7 @@ function buildDayHTML(day, track) {
     const chunk = (end) => {
       openBody();
       h += `<p class="verse${hasNote ? ' has-note' : ''}${open ? ' open' : ''}${part ? ' cont' : ''}" data-bk="${escapeHTML(vs.book)}" data-ch="${vs.ch}" data-v="${vs.v}">`
-         + `<span class="vn">${vs.v}${part ? '下' : ''}</span><span class="vtext">${escapeHTML(vs.text.slice(pos, end))}</span></p>`;
+         + `<span class="vn">${vs.v}${part ? '下' : ''}</span><span class="vtext">${markers(escapeHTML(vs.text.slice(pos, end)))}</span></p>`;
       pos = end; part++;
     };
     // 綱目帶著它屬於哪一節的第幾條，朗讀到它時才找得到（見 audioTargets）
@@ -272,6 +344,143 @@ function buildDayHTML(day, track) {
   closeBody();
   return h;
 }
+// 經文裡的 ¹²³ 是註解標號：另外上色，淡一點不搶經文
+const markers = (h) => h.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, m => `<span class="mk">${m}</span>`);
+
+// ── 聖經：按書卷一章一章讀 ───────────────────────────────────
+// 一章的內容由涵蓋它的一或兩個日段拼起來（同 App 的 Repository.chapter）。
+// 書卷順序與各章節數在 index.chap（apply_bible.py 產生）。
+const chapCache = new Map();
+let bookOrder = null;
+const books = () => bookOrder || (bookOrder = Object.keys(index.chap));
+const isOT = (ab) => books().indexOf(ab) < 39;
+const unitOf = (ab) => ab === '詩' ? '篇' : '章';
+
+async function loadChapter(ab, ch) {
+  const k = `${ab}${ch}`;
+  if (chapCache.has(k)) return chapCache.get(k);
+  const book = index.abbr[ab], last = index.chap[ab][ch - 1];
+  const segs = index.loc[ab];
+  // 第 1 節所在的日段（最後一個起點 <= ch:1），加上這章中間才開始的日段
+  let first = -1;
+  segs.forEach(([c, v], i) => { if (c < ch || (c === ch && v <= 1)) first = i; });
+  const parts = segs.filter(([c, v], i) => i === first || (c === ch && v >= 2 && v <= last));
+  const days = await Promise.all(parts.map(s => loadDay(s[2])));
+  const verses = [], clips = [];
+  parts.forEach(([, , , track], i) => {
+    const seg = days[i][track];
+    if (!seg) return;
+    for (const vs of seg.verses) {
+      if (vs.abbr !== ab || vs.ch !== ch) continue;
+      // 「承接」是日段開頭補的綱目（續），在整章閱讀裡只有章首那一節才有意義
+      verses.push(verses.length && vs.carry ? Object.assign({}, vs, { carry: null }) : vs);
+    }
+    for (const c of seg.audio || []) if (c.bk === book && c.ch === ch) clips.push(c);
+  });
+  const out = { ab, ch, book, verses, audio: mergeClips(clips) };
+  chapCache.set(k, out);
+  return out;
+}
+
+// 同一章被切在兩天時，兩段音訊合成一段：起點取早的、終點取晚的、提示取聯集
+function mergeClips(cs) {
+  if (cs.length <= 1) return cs;
+  const seen = new Set(), cues = [];
+  for (const x of cs.flatMap(c => c.c)) {
+    const k = x.join(',');
+    if (!seen.has(k)) { seen.add(k); cues.push(x); }
+  }
+  cues.sort((a, b) => a[0] - b[0]);
+  return [Object.assign({}, cs[0], {
+    s: Math.min(...cs.map(c => c.s)),
+    e: cs.some(c => c.e == null) ? null : Math.max(...cs.map(c => c.e)),
+    eof: cs.some(c => c.eof) ? 1 : 0,
+    c: cues,
+  })];
+}
+
+// 正典順序裡的前後一章（跨卷接得上）；到頭了回傳 null
+function chapterStep(ab, ch, d) {
+  const bs = books();
+  let i = bs.indexOf(ab);
+  ch += d;
+  if (ch < 1) { if (--i < 0) return null; ab = bs[i]; ch = index.chap[ab].length; }
+  else if (ch > index.chap[ab].length) { if (++i >= bs.length) return null; ab = bs[i]; ch = 1; }
+  return { ab, ch };
+}
+
+async function renderBible(slideDir) {
+  const tok = ++renderTok;
+  const { ab, ch } = bpos;
+  let c;
+  try { c = await loadChapter(ab, ch); }
+  catch { if (tok === renderTok) page.innerHTML = `<p style="text-align:center;color:var(--ink-soft)">載入失敗，請檢查網路。</p>`; return; }
+  if (tok !== renderTok) return;
+  setChrome();
+
+  const n = index.chap[ab].length;
+  el('bar-day').textContent = `聖經 · ${isOT(ab) ? '舊約' : '新約'}`;
+  el('bar-ref').textContent = `${c.book} ${ch}`;
+  el('bar-center').setAttribute('aria-label', `${c.book} 第 ${ch} ${unitOf(ab)}，點一下選擇書卷`);
+  const fill = el('progress-fill');            // 在這卷書裡讀到哪
+  fill.className = '';
+  fill.style.width = (ch / n * 100) + '%';
+
+  const p = chapterStep(ab, ch, -1), q = chapterStep(ab, ch, 1);
+  el('btn-prev').textContent = p ? `‹ ${p.ab} ${p.ch}` : '‹';
+  el('btn-prev').setAttribute('aria-label', p ? `上一章：${index.abbr[p.ab]} ${p.ch}` : '沒有上一章');
+  el('btn-prev').disabled = !p;
+  el('btn-next').textContent = q ? `${q.ab} ${q.ch} ›` : '›';
+  el('btn-next').setAttribute('aria-label', q ? `下一章：${index.abbr[q.ab]} ${q.ch}` : '沒有下一章');
+  el('btn-next').disabled = !q;
+  renderReadBtn();
+
+  cur = { key: `b-${ab}-${ch}`, verses: c.verses };
+  page.innerHTML = `<div class="day-head">
+      <div class="dh-title">${escapeHTML(c.book)}</div>
+      <div class="dh-sub">第 ${ch} / ${n} ${unitOf(ab)}</div>
+    </div>` + passageHTML(c.verses);
+  syncFold();
+  page.className = slideDir === 'next' ? 'slide-left' : slideDir === 'prev' ? 'slide-right' : '';
+  placeScroll();
+
+  saveBible();
+  if (q) loadChapter(q.ab, q.ch).catch(() => {});
+  audioOnRender('bible', cur.key, c.audio);
+}
+
+// 打開某一章（從目錄、搜尋、前後一章）。v：要定位高亮的節
+function openChapter(ab, ch, dir, v) {
+  leavePeek();
+  if (view !== 'bible') { rememberScroll(); view = 'bible'; if (!PEEK) lsSet(LS_VIEW, view); }
+  bpos = { ab, ch, top: 0 };
+  restoreScrollTo = null;
+  if (v) pendingFlash = { book: index.abbr[ab], ch, v };
+  return render(dir);
+}
+function stepChapter(d) {
+  const t = chapterStep(bpos.ab, bpos.ch, d);
+  if (!t) return false;
+  openChapter(t.ab, t.ch, d > 0 ? 'next' : 'prev');
+  return true;
+}
+
+// 換分頁：記住這邊捲到哪，回到那邊時接著讀
+function rememberScroll() {
+  if (view === 'bible') { bpos.top = pager.scrollTop; saveBible(); }
+  else { state.scroll = { day: state.currentDay, track: state.currentTrack, top: pager.scrollTop }; saveState(); }
+}
+function switchView(v) {
+  if (v === view) return;
+  rememberScroll();
+  view = v;
+  if (!PEEK) lsSet(LS_VIEW, v);
+  const sc = state.scroll;
+  restoreScrollTo = v === 'bible' ? (bpos.top || 0)
+    : (sc && sc.day === state.currentDay && sc.track === state.currentTrack ? sc.top || 0 : null);
+  render();
+}
+document.querySelectorAll('#tabs .tab').forEach(b => { b.onclick = () => switchView(b.dataset.view); });
 
 // ── 綱目 ─────────────────────────────────────────────────────
 function outlineHTML(sec, lv, text, carry, at) {
@@ -423,8 +632,7 @@ page.addEventListener('click', (e) => {
   if (existing && existing.classList.contains('notes')) {
     existing.remove(); els.forEach(x => x.classList.remove('open')); openNotes.delete(k); return;
   }
-  const day = cache.get(state.currentDay);
-  const vs = day[state.currentTrack].verses.find(
+  const vs = cur.verses.find(
     x => x.book === v.dataset.bk && x.ch == v.dataset.ch && x.v == v.dataset.v);
   const html = vs && notesHTML(vs);
   if (!html) return;
@@ -442,10 +650,12 @@ function leavePeek() {
   document.body.classList.remove('peek');
 }
 function go(orig, dir) { leavePeek(); state.currentDay = orig; render(dir); }
-function next() { go(nextOrig(state.currentDay), 'next'); }
-function prev() { go(prevOrig(state.currentDay), 'prev'); }
+// 前後一天，或聖經分頁的前後一章
+function next() { if (view === 'bible') stepChapter(1); else go(nextOrig(state.currentDay), 'next'); }
+function prev() { if (view === 'bible') stepChapter(-1); else go(prevOrig(state.currentDay), 'prev'); }
 
 function toggleTrack() {
+  if (view !== 'daily') return;
   const day = cache.get(state.currentDay);
   const other = state.currentTrack === 'nt' ? 'ot' : 'nt';
   if (!day[other]) { toast(`這一天沒有${other === 'nt' ? '新約' : '舊約'}`); return; }
@@ -455,6 +665,7 @@ function toggleTrack() {
 }
 
 function toggleRead() {
+  if (view !== 'daily') return;
   const orig = state.currentDay, track = state.currentTrack;
   const k = readKey(orig, track);
   const label = track === 'nt' ? '新約' : '舊約';
@@ -474,12 +685,22 @@ function toggleRead() {
 el('btn-next').onclick = next;
 el('btn-prev').onclick = prev;
 el('btn-track').onclick = toggleTrack;
-el('btn-read').onclick = toggleRead;
+el('btn-read').onclick = () => (view === 'bible' ? openBooks() : toggleRead());
 el('btn-fold').onclick = toggleFoldAll;
+el('btn-search').onclick = openSearch;
+el('btn-text').onclick = openSettings;
+el('bar-center').onclick = () => { if (view === 'bible') openBooks(); };
+el('bar-center').onkeydown = (e) => { if (view === 'bible' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openBooks(); } };
 
 // keyboard
+const LAYERS = ['link', 'settings', 'search', 'books', 'browse'];   // 上層的先關
 window.addEventListener('keydown', (e) => {
-  if (!el('browse').hidden || !el('link').hidden) return;
+  const open = LAYERS.find(id => !el(id).hidden);
+  if (open) {
+    if (e.key === 'Escape' && open !== 'link') closeLayer(open);
+    return;
+  }
+  if (e.target.closest && e.target.closest('input, textarea')) return;
   if (e.key === 'ArrowRight') next();
   else if (e.key === 'ArrowLeft') prev();
   else if (e.key === 't' || e.key === 'T') toggleTrack();
@@ -493,6 +714,7 @@ pager.addEventListener('scroll', () => {
   if (scrollTimer) return;
   scrollTimer = setTimeout(() => {
     scrollTimer = null;
+    if (view === 'bible') { bpos.top = pager.scrollTop; saveBible(); return; }
     state.scroll = { day: state.currentDay, track: state.currentTrack, top: pager.scrollTop };
     saveState();
   }, 220);
@@ -514,56 +736,254 @@ function renderBrowse() {
   const pct = total ? Math.round(done / total * 100) : 0;
   el('browse-progress').innerHTML =
     `<div class="bp-bar ${browseTrack}"><span style="width:${pct}%"></span></div>` +
-    `<div class="bp-txt">${browseTrack === 'nt' ? '新約' : '舊約'} 已讀 ${done} / ${total}（${pct}%）</div>`;
-  const list = el('browse-list');
-  // ordered by the user's day numbering (their day 1..TOTAL)
+    `<div class="bp-txt">${trackLabel(browseTrack)} 已讀 ${done} / ${total}（${pct}%）</div>`;
   let html = '';
-  for (let u = 1; u <= TOTAL; u++) {
-    const orig = ((state.startDay - 1 + (u - 1)) % TOTAL) + 1;
-    const info = index.days[orig - 1];
-    const tk = info[browseTrack];
+  for (let orig = 1; orig <= TOTAL; orig++) {
+    const tk = index.days[orig - 1][browseTrack];
     if (!tk) continue;
     const done = isRead(orig, browseTrack);
     const isCur = orig === state.currentDay;
-    const isStart = orig === state.startDay;
-    html += `<div class="card${isCur ? ' is-current' : ''}${isStart ? ' is-start' : ''}">
+    html += `<div class="card${isCur ? ' is-current' : ''}">
       <div class="card-main" data-orig="${orig}">
-        <div class="card-day">第 ${u} 天${isCur ? ' · <span class="cur-tag">閱讀中</span>' : ''}${isStart ? ' · <span class="cur-tag">你的第1天</span>' : ''}</div>
+        <div class="card-day">第 ${orig} 天${isCur ? ' · <span class="cur-tag">閱讀中</span>' : ''}</div>
         <div class="card-ref">${tk.ref}<span class="rmark ${done ? 'read' : 'unread'}">${done ? '✓ 已讀' : '未讀'}</span></div>
       </div>
-      <button class="card-set" data-set="${orig}">設為第一天</button>
     </div>`;
   }
-  list.innerHTML = html;
+  el('browse-list').innerHTML = html;
 }
 
 el('browse-list').addEventListener('click', (e) => {
   const main = e.target.closest('.card-main');
-  if (main) {
-    leavePeek();
-    state.currentDay = +main.dataset.orig;
-    state.currentTrack = browseTrack;
-    closeBrowse(); render();
-    return;
-  }
-  const set = e.target.closest('.card-set');
-  if (set) {
-    const orig = +set.dataset.set;
-    leavePeek();
-    state.startDay = orig;
-    state.currentDay = orig;
-    state.currentTrack = browseTrack;
-    saveState();
-    closeBrowse(); render();
-    toast(`已設為第 1 天：${index.days[orig - 1][browseTrack].ref}`);
-  }
+  if (!main) return;
+  leavePeek();
+  state.currentDay = +main.dataset.orig;
+  state.currentTrack = browseTrack;
+  closeBrowse(); render();
 });
 el('browse-track').onclick = () => {
   browseTrack = browseTrack === 'nt' ? 'ot' : 'nt';
   renderBrowse();
 };
-el('btn-browse').onclick = openBrowse;
+el('btn-browse').onclick = () => (view === 'bible' ? openBooks() : openBrowse());
 el('btn-close').onclick = closeBrowse;
+
+// ── 書卷目錄 ─────────────────────────────────────────────────
+// 舊約／新約分頁，點書卷展開章號格子，點章去讀（同 App 的 BookPickerScreen）
+let booksTab = 'ot', booksOpen = null;
+function openBooks() {
+  booksTab = isOT(bpos.ab) ? 'ot' : 'nt';
+  booksOpen = bpos.ab;
+  renderBooks();
+  el('books').hidden = false;
+  const o = el('books-list').querySelector('.book.open');
+  if (o) o.scrollIntoView({ block: 'start' });
+}
+function closeBooks() { el('books').hidden = true; }
+function renderBooks() {
+  el('books-ot').classList.toggle('on', booksTab === 'ot');
+  el('books-nt').classList.toggle('on', booksTab === 'nt');
+  el('books-ot').setAttribute('aria-selected', String(booksTab === 'ot'));
+  el('books-nt').setAttribute('aria-selected', String(booksTab === 'nt'));
+  let h = '';
+  for (const ab of books()) {
+    if ((isOT(ab) ? 'ot' : 'nt') !== booksTab) continue;
+    const n = index.chap[ab].length, open = ab === booksOpen;
+    h += `<div class="book${open ? ' open' : ''}">`
+       + `<button class="book-row" data-book="${ab}" aria-expanded="${open}">`
+       + `<span class="b-ab">${ab}</span><span class="b-name">${escapeHTML(index.abbr[ab])}</span>`
+       + `<span class="b-n">${n} ${unitOf(ab)}</span><span class="b-tw" aria-hidden="true">${open ? '▴' : '▾'}</span></button>`;
+    if (open) {
+      h += `<div class="ch-grid">`;
+      for (let c = 1; c <= n; c++) {
+        const isCur = ab === bpos.ab && c === bpos.ch;
+        h += `<button data-ab="${ab}" data-ch="${c}"${isCur ? ' class="cur" aria-current="true"' : ''}>${c}</button>`;
+      }
+      h += `</div>`;
+    }
+    h += `</div>`;
+  }
+  el('books-list').innerHTML = h;
+}
+el('books-list').addEventListener('click', (e) => {
+  const row = e.target.closest('.book-row');
+  if (row) {
+    booksOpen = booksOpen === row.dataset.book ? null : row.dataset.book;
+    renderBooks();
+    const o = el('books-list').querySelector('.book.open');
+    if (o) o.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const b = e.target.closest('.ch-grid button');
+  if (!b) return;
+  closeBooks();
+  openChapter(b.dataset.ab, +b.dataset.ch);
+});
+el('books-ot').onclick = () => { booksTab = 'ot'; renderBooks(); el('books-list').scrollTop = 0; };
+el('books-nt').onclick = () => { booksTab = 'nt'; renderBooks(); el('books-list').scrollTop = 0; };
+el('books-close').onclick = closeBooks;
+el('books-search').onclick = openSearch;
+
+// ── 搜尋 ─────────────────────────────────────────────────────
+// 多個詞用空白隔開＝都要出現；輸入「約3:16」「詩23」這類位置則給「前往」（同 App）。
+// 全本經文 data/bible.tsv（apply_bible.py 產生）只在第一次搜尋時才載。
+const SHOW_MAX = 500;
+let bibleLines = null, bibleLoading = null, sScope = '', sTimer = null;
+function loadBibleText() {
+  return bibleLoading || (bibleLoading = fetch('data/bible.tsv')
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+    .then(t => (bibleLines = t.split('\n').map(l => l.split('\t'))))
+    .catch(e => { bibleLoading = null; throw e; }));
+}
+function openSearch() {
+  el('search').hidden = false;
+  el('search-clear').hidden = !el('search-q').value;
+  el('search-q').focus();
+  el('search-q').select();
+  loadBibleText().catch(() => {});
+  renderSearch();
+}
+function closeSearch() { el('search').hidden = true; }
+
+// 「約3:16」「約翰福音 3」「詩23」「約 3 16」→ {ab, ch, v}；簡稱與全名都收
+function parseRef(q) {
+  const m = /^\s*(\D+?)\s*(\d+)(?:\s*[:：章篇\s]\s*(\d+)\s*節?)?\s*$/.exec(q);
+  if (!m) return null;
+  const name = m[1].trim();
+  const ab = index.chap[name] ? name : books().find(k => index.abbr[k] === name);
+  if (!ab) return null;
+  const ch = +m[2], chs = index.chap[ab];
+  if (ch < 1 || ch > chs.length) return null;
+  const v = m[3] ? +m[3] : 1;
+  if (v < 1 || v > chs[ch - 1]) return null;
+  return { ab, ch, v };
+}
+function markTerms(text, terms) {
+  const on = new Uint8Array(text.length);
+  for (const t of terms) {
+    for (let i = text.indexOf(t); i >= 0; i = text.indexOf(t, i + t.length)) on.fill(1, i, i + t.length);
+  }
+  let h = '';
+  for (let i = 0; i < text.length;) {
+    let j = i;
+    while (j < text.length && on[j] === on[i]) j++;
+    const seg = escapeHTML(text.slice(i, j));
+    h += on[i] ? `<mark>${seg}</mark>` : seg;
+    i = j;
+  }
+  return h;
+}
+async function renderSearch() {
+  document.querySelectorAll('.search-scope .chip-sel').forEach(b => {
+    b.classList.toggle('on', b.dataset.scope === sScope);
+    b.setAttribute('aria-pressed', String(b.dataset.scope === sScope));
+  });
+  const q = el('search-q').value, list = el('search-list');
+  const terms = q.trim().split(/\s+/).filter(Boolean);
+  const r = terms.length ? parseRef(q) : null;
+  let h = r ? `<button class="s-jump" data-ab="${r.ab}" data-ch="${r.ch}" data-v="${r.v}">前往 ${escapeHTML(index.abbr[r.ab])} ${r.ch}:${r.v}</button>` : '';
+  if (!terms.length) { list.innerHTML = `<div class="s-count">多個詞用空白隔開，表示都要出現</div>`; return; }
+  if (!bibleLines) {
+    list.innerHTML = h + `<div class="s-count">載入經文中…</div>`;
+    try { await loadBibleText(); } catch { list.innerHTML = h + `<div class="s-count">經文載入失敗，請檢查網路</div>`; return; }
+    if (el('search-q').value !== q) return;      // 載入期間又改了字，交給下一輪
+  }
+  const hits = bibleLines.filter(l => l.length > 5 && (!sScope || (isOT(l[0]) ? 'ot' : 'nt') === sScope)
+                                     && terms.every(t => l[5].includes(t)));
+  if (hits.length) h += `<div class="s-count">共 ${hits.length} 節${hits.length > SHOW_MAX ? `，顯示前 ${SHOW_MAX} 節` : ''}</div>`;
+  else if (!r) h += `<div class="s-count">找不到「${escapeHTML(q.trim())}」</div>`;
+  for (const l of hits.slice(0, SHOW_MAX)) {
+    h += `<button class="s-hit" data-ab="${l[0]}" data-ch="${l[1]}" data-v="${l[2]}">`
+       + `<span class="s-ref">${escapeHTML(index.abbr[l[0]])} ${l[1]}:${l[2]}</span>${markTerms(l[5], terms)}</button>`;
+  }
+  list.innerHTML = h;
+  list.scrollTop = 0;
+}
+el('search-q').addEventListener('input', () => {
+  el('search-clear').hidden = !el('search-q').value;
+  clearTimeout(sTimer); sTimer = setTimeout(renderSearch, 250);
+});
+el('search-clear').onclick = () => {
+  el('search-q').value = ''; el('search-clear').hidden = true;
+  renderSearch(); el('search-q').focus();
+};
+el('search-q').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  clearTimeout(sTimer);
+  renderSearch();
+  el('search-q').blur();                         // 手機上收起鍵盤，看得到結果
+});
+document.querySelectorAll('.search-scope .chip-sel').forEach(b => {
+  b.onclick = () => { sScope = b.dataset.scope; renderSearch(); };
+});
+el('search-list').addEventListener('click', (e) => {
+  const b = e.target.closest('.s-hit, .s-jump');
+  if (!b) return;
+  closeSearch(); closeBooks();
+  openChapter(b.dataset.ab, +b.dataset.ch, null, +b.dataset.v);
+});
+el('search-close').onclick = closeSearch;
+
+// ── 閱讀設定 ─────────────────────────────────────────────────
+// 主題、字體大小、行距、字型（同 App 的 ReaderSettingsSheet；配色理由見 style.css 檔頭）。
+// 存在自己的 key，不放 state：不是閱讀位置，查考分頁改了也無妨，也不跨裝置同步。
+const PREF_DEF = { theme: 'system', size: 18, lh: 1.8, serif: false };
+let prefs = loadPrefs();
+const THEMES = [['system', '跟隨系統'], ['paper', '米白'], ['sepia', '護眼'], ['night', '夜間'], ['black', '純黑']];
+const SWATCH = { paper: ['#f6f1e7', '#2b2620'], sepia: ['#f1e7d0', '#3a2e20'], night: ['#1c1a16', '#dcd5c7'], black: ['#000000', '#bdb6a8'] };
+const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+function loadPrefs() {
+  try { return Object.assign({}, PREF_DEF, JSON.parse(lsGet(LS_PREFS) || '{}')); }
+  catch { return Object.assign({}, PREF_DEF); }
+}
+function applyPrefs() {
+  const r = document.documentElement;
+  if (prefs.theme === 'system' || !SWATCH[prefs.theme]) delete r.dataset.theme;
+  else r.dataset.theme = prefs.theme;
+  r.style.setProperty('--fs', prefs.size + 'px');
+  r.style.setProperty('--lh', String(prefs.lh));
+  r.classList.toggle('serif', !!prefs.serif);
+  // 手機瀏覽器的網址列顏色跟著頂列
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(r).getPropertyValue('--paper-2').trim();
+}
+function setPref(k, v) {
+  prefs[k] = v;
+  lsSet(LS_PREFS, JSON.stringify(prefs));
+  applyPrefs();
+  renderSettings();
+}
+function openSettings() { renderSettings(); el('settings').hidden = false; }
+function closeSettings() { el('settings').hidden = true; }
+function renderSettings() {
+  el('set-themes').innerHTML = THEMES.map(([k, label]) => {
+    const [bg, ink] = SWATCH[k === 'system' ? (darkMQ.matches ? 'night' : 'paper') : k];
+    const on = prefs.theme === k;
+    return `<button class="swatch${on ? ' on' : ''}" data-theme-key="${k}" aria-pressed="${on}">`
+         + `<span class="sw" style="background:${bg};color:${ink}">文</span>${label}</button>`;
+  }).join('');
+  el('set-size').value = prefs.size;
+  el('set-size-v').textContent = prefs.size;
+  el('set-size-reset').disabled = prefs.size === PREF_DEF.size;
+  el('set-lh').querySelectorAll('button').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.lh - prefs.lh) < .01));
+  el('set-font').querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.serif === '1') === !!prefs.serif));
+}
+el('set-themes').addEventListener('click', (e) => {
+  const b = e.target.closest('.swatch');
+  if (b) setPref('theme', b.dataset.themeKey);
+});
+el('set-size').addEventListener('input', () => setPref('size', +el('set-size').value));
+el('set-size-reset').onclick = () => setPref('size', PREF_DEF.size);
+el('set-lh').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPref('lh', +b.dataset.lh); });
+el('set-font').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setPref('serif', b.dataset.serif === '1'); });
+el('set-close').onclick = closeSettings;
+el('settings').addEventListener('click', (e) => { if (e.target === el('settings')) closeSettings(); });
+darkMQ.addEventListener('change', () => { applyPrefs(); if (!el('settings').hidden) renderSettings(); });
+applyPrefs();
+
+function closeLayer(id) {
+  ({ settings: closeSettings, search: closeSearch, books: closeBooks, browse: closeBrowse })[id]();
+}
 
 // ── Toast ────────────────────────────────────────────────────
 let toastTimer = null;
@@ -581,14 +1001,12 @@ function toast(msg) {
 // ── 跨分頁同步 ───────────────────────────────────────────────
 // 開新分頁查考成為常態後，兩個分頁各自 saveRead() 會整包互相覆蓋。
 function refreshReadUI() {
+  if (view !== 'daily') return;             // 聖經分頁的進度條是「本卷讀到第幾章」
   updateProgress(state.currentTrack);
-  const done = isRead(state.currentDay, state.currentTrack);
-  const label = state.currentTrack === 'nt' ? '新約' : '舊約';
-  const rb = el('btn-read');
-  rb.className = `read-btn${done ? ' done' : ''}`;
-  rb.textContent = done ? `✓ ${label}已讀完` : `標記${label}讀完`;
+  renderReadBtn();
 }
 window.addEventListener('storage', (e) => {
+  if (e.key === LS_PREFS) { prefs = loadPrefs(); applyPrefs(); if (!el('settings').hidden) renderSettings(); return; }
   if (e.key !== LS_READ && e.key !== LS_STAMPS) return;
   read = loadRead();
   stamps = loadStamps();
@@ -686,7 +1104,9 @@ function mergeRemote(remote) {
 
   if (marksChanged) saveRead();
   if (moved) {
-    render().then(() => toast(`已接續其他裝置的進度：第 ${userDayOf(state.currentDay)} 天 · ${state.currentTrack === 'nt' ? '新約' : '舊約'}`));
+    const msg = `已接續其他裝置的進度：第 ${state.currentDay} 天 · ${trackLabel(state.currentTrack)}`;
+    // 正在讀聖經分頁就不重畫（會把捲動位置歸零），回到每日讀經時自然是新位置
+    if (view === 'daily') render().then(() => toast(msg)); else toast(msg);
   } else if (marksChanged) refreshReadUI();
   if ((moved || marksChanged) && !el('browse').hidden) renderBrowse();
 
@@ -709,8 +1129,7 @@ const linking = () => { try { return localStorage.getItem(LS_SYNC) === 'link'; }
 function linked() { try { if (linking()) localStorage.setItem(LS_SYNC, '1'); } catch {} }
 function posLabel(p) {
   const t = index.days[p.currentDay - 1][p.currentTrack];
-  const n = ((p.currentDay - p.startDay + TOTAL) % TOTAL) + 1;
-  return `第 ${n} 天 · ${t ? t.ref : (p.currentTrack === 'nt' ? '新約' : '舊約')}`;
+  return `第 ${p.currentDay} 天 · ${t ? t.ref : trackLabel(p.currentTrack)}`;
 }
 function askLink(rPos) {
   el('link-local').textContent = `這台裝置：${posLabel(state)}`;
@@ -843,7 +1262,8 @@ const RATES = [1, 1.25, 1.5, 2, 0.75];
 const audio = new Audio();
 audio.preload = 'none';
 const ap = {
-  key: null,                       // `${day}-${track}`：目前載的是哪一個日段
+  key: null,                       // 目前載的是哪一段：日段 `${day}-${track}` 或章 `b-${ab}-${ch}`
+  view: 'daily',                   // 這段是哪個分頁的
   clips: [], i: 0, src: '',
   want: false,                     // 使用者要它播（換日時據此決定要不要接著播）
   sig: '', els: [],                // 目前高亮的提示與元素
@@ -868,16 +1288,16 @@ function dayPos() {
   return c ? n + Math.max(0, Math.min(audio.currentTime, clipEnd(c)) - c.s) : 0;
 }
 
-// render() 的尾巴：換了日段就換片段；使用者原本在聽，就接著播新的這一天
-function audioOnRender(day, track) {
-  const t = day[track];
-  const key = `${day.day}-${track}`;
-  el('player').hidden = !(t && t.audio && t.audio.length);
+// render() 的尾巴：換了日段（或章）就換片段；使用者原本在聽，就接著播新的這一段。
+// 換到另一個分頁則停下：每日讀經與聖經各播各的，不會一切分頁就換成另一段在唸。
+function audioOnRender(v, key, clips) {
+  el('player').hidden = !clips.length;
   if (key !== ap.key) {
-    const keep = ap.want;
+    const keep = ap.want && ap.view === v;
     stopAudio();
     ap.key = key;
-    ap.clips = (t && t.audio) || [];
+    ap.view = v;
+    ap.clips = clips;
     if (keep && ap.clips.length) playClip(0);
   }
   ap.sig = '';                     // render 重建了 DOM，高亮要重新套上
@@ -928,15 +1348,17 @@ function togglePlay() {
   audio.play().catch(() => { ap.want = false; updatePlayer(); });
 }
 
-// 一段播完：下一段；整天播完：自動下一天或停下
+// 一段播完：下一段；整天（整章）播完：自動下一天（下一章）或停下
 function advance() {
   if (ap.i + 1 < ap.clips.length) { playClip(ap.i + 1); return; }
-  if (autoNext) {
-    // ap.want 仍為 true，render 換到下一天時 audioOnRender 會接著播
+  const bible = view === 'bible';
+  if (autoNext && (!bible || chapterStep(bpos.ab, bpos.ch, 1))) {
+    // ap.want 仍為 true，render 換到下一段時 audioOnRender 會接著播
     ap.holdUntil = Date.now() + 1500;
     audio.pause();
     next();
-    toast(`自動播放下一天：第 ${userDayOf(state.currentDay)} 天`);
+    toast(bible ? `自動播放下一${unitOf(bpos.ab)}：${index.abbr[bpos.ab]} ${bpos.ch}`
+                : `自動播放下一天：第 ${state.currentDay} 天`);
   } else {
     stopAudio();
     updatePlayer();
@@ -1048,6 +1470,8 @@ function updatePlayer() {
   b.classList.toggle('on', playing);
   el('pl-rate').textContent = `${rate}×`;
   const an = el('pl-auto');
+  an.textContent = view === 'bible' ? '自動下一章' : '自動下一天';
+  an.title = view === 'bible' ? '整章讀完自動播下一章' : '整天讀完自動播下一天';
   an.classList.toggle('on', autoNext);
   an.setAttribute('aria-pressed', String(autoNext));
   updateTime();
@@ -1080,13 +1504,16 @@ el('pl-auto').onclick = () => {
   autoNext = !autoNext;
   lsSet(LS_AUTONEXT, autoNext ? '1' : '0');
   updatePlayer();
-  toast(autoNext ? '整天讀完會自動播下一天' : '已關閉自動下一天');
+  const unit = view === 'bible' ? '章' : '天';
+  toast(autoNext ? `整${unit}讀完會自動播下一${unit}` : `已關閉自動下一${unit}`);
 };
 
 audio.addEventListener('play', () => { ap.want = true; startTick(); updatePlayer(); });
-// 耳機拔掉、系統插播等外來的暫停也要反映在按鈕上
+// 耳機拔掉、系統插播等外來的暫停也要反映在按鈕上。
+// 播到檔尾時瀏覽器會先發 pause 再發 ended（HTML 規範），那不是使用者暫停：
+// 這裡若清掉 ap.want，ended 就不會換下一段（唸到章末的 eof 片段全靠 ended 換段）。
 audio.addEventListener('pause', () => {
-  if (Date.now() < ap.holdUntil) return;
+  if (Date.now() < ap.holdUntil || audio.ended) return;
   ap.want = false;
   updatePlayer();
 });
@@ -1105,7 +1532,8 @@ function setMediaMeta() {
   const c = ap.clips[ap.i];
   navigator.mediaSession.metadata = new MediaMetadata({
     title: `${c.bk} ${c.ch}`,
-    artist: `第 ${userDayOf(state.currentDay)} 天 · ${state.currentTrack === 'nt' ? '新約' : '舊約'}`,
+    artist: view === 'bible' ? `聖經 · ${isOT(bpos.ab) ? '舊約' : '新約'}`
+                             : `第 ${state.currentDay} 天 · ${trackLabel(state.currentTrack)}`,
     album: '一年讀經一遍',
   });
 }
@@ -1138,12 +1566,16 @@ if ('mediaSession' in navigator) {
     return;
   }
 
+  // 聖經分頁存的位置若已不存在（資料改版），回到創世記 1 章
+  if (!index.chap[bpos.ab] || !(bpos.ch >= 1 && bpos.ch <= index.chap[bpos.ab].length)) bpos = { ab: '創', ch: 1, top: 0 };
+
   // resume: restore day/track/scroll and announce
-  const resumed = state.currentDay !== defaults.currentDay ||
-                  state.currentTrack !== defaults.currentTrack ||
-                  state.startDay !== defaults.startDay ||
-                  (state.scroll && state.scroll.top);
-  if (state.scroll && state.scroll.day === state.currentDay &&
+  const resumed = view === 'bible' ? !!lsGet(LS_BIBLE)
+    : state.currentDay !== defaults.currentDay ||
+      state.currentTrack !== defaults.currentTrack ||
+      (state.scroll && state.scroll.top);
+  if (view === 'bible') restoreScrollTo = bpos.top || 0;
+  else if (state.scroll && state.scroll.day === state.currentDay &&
       state.scroll.track === state.currentTrack) {
     restoreScrollTo = state.scroll.top || 0;
   }
@@ -1157,7 +1589,7 @@ if ('mediaSession' in navigator) {
   else offerOneTap();
 
   if (resumed) {
-    const label = state.currentTrack === 'nt' ? '新約' : '舊約';
-    toast(`已恢復上次閱讀：第 ${userDayOf(state.currentDay)} 天 · ${label}`);
+    toast(view === 'bible' ? `已恢復上次閱讀：${index.abbr[bpos.ab]} ${bpos.ch}`
+                           : `已恢復上次閱讀：第 ${state.currentDay} 天 · ${trackLabel(state.currentTrack)}`);
   }
 })();

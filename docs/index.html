@@ -3,8 +3,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
-<meta name="theme-color" content="#f5f0e6">
+<meta name="theme-color" content="#ece7dd">
 <title>一年讀經一遍</title>
+<script>
+// 閱讀設定要在第一次繪製前套上，否則夜間主題會先閃一下米白（設定的說明見 app.js）
+(function () {
+  try {
+    var p = JSON.parse(localStorage.getItem('blr:prefs') || '{}'), r = document.documentElement;
+    if (p.theme && p.theme !== 'system') r.dataset.theme = p.theme;
+    if (p.size) r.style.setProperty('--fs', p.size + 'px');
+    if (p.lh) r.style.setProperty('--lh', p.lh);
+    if (p.serif) r.classList.add('serif');
+  } catch (e) {}
+})();
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -17,7 +29,11 @@
     <div id="bar-ref"></div>
   </div>
   <button id="btn-fold" class="fold-toggle" aria-label="收合或展開全部經文" hidden></button>
-  <button id="btn-track" class="track-toggle" aria-label="切換新舊約"></button>
+  <button id="btn-track" class="track-toggle"></button>
+  <button id="btn-search" class="icon-btn" aria-label="搜尋經文" title="搜尋經文" hidden>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 15l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <button id="btn-text" class="icon-btn text-btn" aria-label="閱讀設定" title="閱讀設定">Aa</button>
 </header>
 <div id="progress" aria-hidden="true"><div id="progress-fill"></div></div>
 
@@ -33,14 +49,26 @@
   <input id="pl-seek" type="range" min="0" max="1000" value="0" aria-label="朗讀進度">
   <span id="pl-time" class="pl-time">0:00 / 0:00</span>
   <button id="pl-rate" class="pl-chip" aria-label="朗讀速度">1×</button>
-  <button id="pl-auto" class="pl-chip" aria-pressed="false" title="整天讀完自動播下一天">自動下一天</button>
+  <button id="pl-auto" class="pl-chip" aria-pressed="false"></button>
 </div>
 
 <footer id="foot">
-  <button id="btn-prev" class="nav-btn" aria-label="前一天">‹ 前一天</button>
-  <button id="btn-read" class="read-btn" aria-label="標記讀完"></button>
-  <button id="btn-next" class="nav-btn" aria-label="下一天">下一天 ›</button>
+  <button id="btn-prev" class="nav-btn"></button>
+  <button id="btn-read" class="read-btn"></button>
+  <button id="btn-next" class="nav-btn"></button>
 </footer>
+
+<!-- ── 每日讀經 / 聖經 ────────────────────────────────────── -->
+<nav id="tabs" aria-label="切換每日讀經與聖經">
+  <button class="tab" data-view="daily">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <span>每日讀經</span>
+  </button>
+  <button class="tab" data-view="bible">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+    <span>聖經</span>
+  </button>
+</nav>
 
 <!-- ── Browse overlay ─────────────────────────────────────── -->
 <div id="browse" class="overlay" hidden>
@@ -52,12 +80,75 @@
     </div>
   </div>
   <div id="browse-progress"></div>
-  <p class="overlay-hint">點卡片閱讀該天，或按「設為第一天」把它當作你的第 1 天（讀滿 364 天繞一圈）。</p>
+  <p class="overlay-hint">點卡片閱讀該天。</p>
   <div id="sync" class="sync" hidden>
     <span id="sync-txt"></span>
     <button id="btn-sync" class="chip"></button>
   </div>
   <div id="browse-list"></div>
+</div>
+
+<!-- ── 書卷目錄 ──────────────────────────────────────────── -->
+<div id="books" class="overlay" hidden>
+  <div class="overlay-bar">
+    <strong>聖經</strong>
+    <div class="overlay-actions">
+      <button id="books-search" class="icon-btn" aria-label="搜尋經文">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 15l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button id="books-close" class="icon-btn" aria-label="關閉">✕</button>
+    </div>
+  </div>
+  <div class="seg-tabs" role="tablist">
+    <button id="books-ot" class="seg-tab" role="tab">舊約</button>
+    <button id="books-nt" class="seg-tab" role="tab">新約</button>
+  </div>
+  <div id="books-list" class="scroll-list"></div>
+</div>
+
+<!-- ── 搜尋 ──────────────────────────────────────────────── -->
+<div id="search" class="overlay" hidden>
+  <div class="overlay-bar search-bar">
+    <button id="search-close" class="icon-btn" aria-label="返回">‹</button>
+    <input id="search-q" type="search" enterkeyhint="search" autocomplete="off"
+           placeholder="搜尋經文，或輸入「約3:16」" aria-label="搜尋經文">
+    <button id="search-clear" class="icon-btn" aria-label="清除" hidden>✕</button>
+  </div>
+  <div class="search-scope">
+    <button class="chip-sel" data-scope="">全部</button>
+    <button class="chip-sel" data-scope="ot">舊約</button>
+    <button class="chip-sel" data-scope="nt">新約</button>
+  </div>
+  <div id="search-list" class="scroll-list"></div>
+</div>
+
+<!-- ── 閱讀設定 ──────────────────────────────────────────── -->
+<div id="settings" class="modal sheet" hidden>
+  <div class="modal-box" role="dialog" aria-labelledby="set-title">
+    <div class="sheet-head">
+      <strong id="set-title">閱讀設定</strong>
+      <button id="set-close" class="icon-btn" aria-label="關閉">✕</button>
+    </div>
+    <p class="set-preview">起初神創造諸天與地。而地變為荒廢空虛，淵面黑暗。神的靈覆罩在水面上。</p>
+    <div class="set-label">主題</div>
+    <div id="set-themes" class="swatches"></div>
+    <div class="set-label">字體大小　<span id="set-size-v"></span></div>
+    <div class="size-row">
+      <span class="a-small">A</span>
+      <input id="set-size" type="range" min="14" max="30" step="1" aria-label="字體大小">
+      <span class="a-big">A</span>
+    </div>
+    <button id="set-size-reset" class="link-btn">恢復建議大小（18）</button>
+    <div class="set-label">行距</div>
+    <div id="set-lh" class="segmented">
+      <button data-lh="1.6">緊湊</button><button data-lh="1.8">標準</button><button data-lh="2">寬鬆</button>
+    </div>
+    <div class="set-label">字型</div>
+    <div id="set-font" class="segmented">
+      <button data-serif="0">黑體</button><button data-serif="1" class="serif-sample">明體</button>
+    </div>
+    <p class="set-note">手機螢幕上黑體較清楚；字放大時明體更有書本感。明體用系統內建字型，沒有的話會顯示成黑體。</p>
+  </div>
 </div>
 
 <!-- ── 剛登入時位置不一致的詢問 ──────────────────────────── -->

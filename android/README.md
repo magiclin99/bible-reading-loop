@@ -43,8 +43,8 @@ Media3 ExoPlayer，播放器放在 Application 裡，`PlaybackService` 包 Media
 ./gradlew testDebugUnitTest      # 資料規則測試 + Robolectric 截圖（app/build/screenshots/）
 ```
 
-`bible.tsv`（搜尋與書卷目錄用的精簡經文表）由 Gradle 任務 `bibleIndex` 從 docs/data
-產生，不進版控。
+`docs/data/bible.tsv`（搜尋與書卷目錄用的精簡經文表）由根目錄的 `apply_bible.py` 產生、進版控，
+網頁版也用同一份。
 
 ### 簽章
 

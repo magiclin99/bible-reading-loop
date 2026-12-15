@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** 搜尋與目錄用的一節：來自建置時產生的 bible.tsv（見 app/build.gradle.kts）。 */
+/** 搜尋與目錄用的一節：來自 docs/data/bible.tsv（由 apply_bible.py 產生，網頁版共用）。 */
 data class VerseLine(val abbr: String, val ch: Int, val v: Int, val day: Int, val track: Track, val text: String)
 
 data class BookInfo(val abbr: String, val name: String, val chapters: List<Int>) {

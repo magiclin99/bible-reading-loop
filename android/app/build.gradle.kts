@@ -1,4 +1,3 @@
-import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -94,53 +93,6 @@ android {
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-
-// 搜尋與書卷目錄用的精簡經文表：每節一行「簡稱\t章\t節\t天\t軌\t經文」，
-// 依正典順序排好。從 docs/data 產生，不進版控。
-abstract class BibleIndexTask : DefaultTask() {
-    @get:InputDirectory abstract val dataDir: DirectoryProperty
-    @get:OutputDirectory abstract val outputDir: DirectoryProperty
-
-    @TaskAction
-    fun run() {
-        val order = listOf("創", "出", "利", "民", "申", "書", "士", "得", "撒上", "撒下", "王上", "王下",
-            "代上", "代下", "拉", "尼", "斯", "伯", "詩", "箴", "傳", "歌", "賽", "耶", "哀",
-            "結", "但", "何", "珥", "摩", "俄", "拿", "彌", "鴻", "哈", "番", "該", "亞", "瑪",
-            "太", "可", "路", "約", "徒", "羅", "林前", "林後", "加", "弗", "腓", "西", "帖前",
-            "帖後", "提前", "提後", "多", "門", "來", "雅", "彼前", "彼後", "約壹", "約貳",
-            "約參", "猶", "啟")
-        val rows = mutableListOf<List<Any>>()
-        val slurper = JsonSlurper()
-        dataDir.get().asFile.listFiles { f -> f.name.matches(Regex("day-\\d{3}\\.json")) }!!.sorted().forEach { f ->
-            @Suppress("UNCHECKED_CAST")
-            val d = slurper.parse(f, "UTF-8") as Map<String, Any?>
-            for (tk in listOf("nt", "ot")) {
-                @Suppress("UNCHECKED_CAST")
-                val seg = d[tk] as? Map<String, Any?> ?: continue
-                @Suppress("UNCHECKED_CAST")
-                for (v in seg["verses"] as List<Map<String, Any?>>) {
-                    val text = (v["text"] as String).replace(Regex("[⁰¹²³⁴⁵⁶⁷⁸⁹]"), "")
-                        .replace('\t', ' ').replace('\n', ' ')
-                    rows += listOf(v["abbr"] as String, v["ch"] as Int, v["v"] as Int, d["day"] as Int, tk, text)
-                }
-            }
-        }
-        rows.sortWith(compareBy<List<Any>>({ order.indexOf(it[0] as String) }, { it[1] as Int }, { it[2] as Int }))
-        val out = outputDir.get().asFile.resolve("bible.tsv")
-        out.parentFile.mkdirs()
-        out.writeText(rows.joinToString("\n") { it.joinToString("\t") }, Charsets.UTF_8)
-    }
-}
-
-val bibleIndex = tasks.register<BibleIndexTask>("bibleIndex") {
-    dataDir.set(siteData)
-    outputDir.set(layout.buildDirectory.dir("generated/bibleIndex"))
-}
-androidComponents {
-    onVariants { variant ->
-        variant.sources.assets?.addGeneratedSourceDirectory(bibleIndex, BibleIndexTask::outputDir)
-    }
-}
 
 dependencies {
     implementation(libs.androidx.core.ktx)

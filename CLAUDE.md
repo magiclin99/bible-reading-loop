@@ -11,6 +11,8 @@
 - 核心資料流：`refs.py`（解析器）→ `links.tsv`（可稽核清單）→ `docs/data`（編譯產物）→ `docs/app.js`（前端渲染）。
 - 綱目是另一條平行的管線：恢復本資料庫 → `outline.tsv` → `docs/data`，與連結互不影響。
 - 朗讀也是：網上聖經恢復本的時間軸 → `audio.tsv` → `docs/data`。
+- 聖經分頁（按書卷讀、搜尋）用的 `docs/data/bible.tsv` 與 index.json 的 `chap`
+  由 `apply_bible.py` 從 docs/data 產生，網頁與 App 共用。
 
 ## 檔案地圖
 
@@ -98,6 +100,7 @@ python3 apply_links.py    # links.tsv → docs/data
 ```bash
 python3 apply_links.py
 python3 apply_outline.py  # outline.tsv → docs/data，可重複執行
+python3 apply_bible.py    # docs/data → bible.tsv 與 index.json 的 chap（聖經分頁、搜尋）
 ```
 
 ## 地雷（都是實際踩過、修過的，別重犯）
@@ -193,6 +196,10 @@ python3 apply_outline.py  # outline.tsv → docs/data，可重複執行
     `Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING` 跳得準。量時間別用 `ffmpeg -ss`
     當真實時間的唯一根據，要從頭解碼比對。
 
+21. **播到檔尾時瀏覽器先發 `pause` 再發 `ended`**（HTML 規範）。`pause` 監聽若照常
+    清掉 `ap.want`，`ended` 就不換段，eof 片段唸完整個停住（第 20 點上線後網頁的
+    「下一章／自動下一天」因此失效過）。`pause` 監聽要略過 `audio.ended`。
+
 ## 驗證真的動起來
 
 改完務必實跑，不能只看程式碼：
@@ -208,6 +215,8 @@ python3 apply_outline.py  # outline.tsv → docs/data，可重複執行
   改完程式要強制重新整理
 - 綱目：舊約第 1 天（創1:2 應切成「2」「2下」兩塊）、右上「收合」後只剩綱目、
   點單條綱目只收它底下的經文
+- 聖經分頁：太5（跨兩天的章）應有 48 節、朗讀合成一段；搜尋「約3:16」只出「前往」；
+  切分頁再切回來，兩邊各自停在原本捲到的地方
 - 朗讀：舊約第 1 天按播放，「壹 神的創造」綱目先亮；右鍵創1:5 應從該節唸起；
   第 2 天唸到創1:31 後應換到第 2 章音檔；開「自動下一天」拖到結尾，應跳到下
   一天並繼續播。Playwright 要給 `proxy: { server: HTTPS_PROXY, bypass: 'localhost' }`

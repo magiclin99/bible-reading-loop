@@ -53,6 +53,15 @@ class DataTest {
         assertTrue(p.under(0).size > 1)
     }
 
+    @Test fun bibleTsvCoversWholeBible() {
+        // 搜尋與書卷目錄用的 bible.tsv 由 apply_bible.py 產生、進版控（網頁共用），App 直接打包
+        val lines = File(data, "bible.tsv").readLines()
+        assertEquals(31103, lines.size)
+        assertEquals("創\t1\t1\t1\tot\t起初神創造諸天與地，", lines.first())
+        assertTrue(lines.last().startsWith("啟\t22\t21\t"))
+        assertTrue(lines.all { it.split('\t').size == 6 })
+    }
+
     @Test fun outlineRangeSplit() {
         assertEquals("壹　神的創造" to "一1～二25", Passage.splitOutline("壹　神的創造　一1～二25", false))
         assertEquals("一　譜系（續）" to "", Passage.splitOutline("一　譜系", true))
